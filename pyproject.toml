@@ -1,6 +1,6 @@
 [project]
 name = "desktop-mcp"
-version = "0.1.1"
+version = "0.1.2"
 description = "One MCP tool for observing and controlling the local Hyprland desktop"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,7 +14,7 @@ dependencies = [
 dev = ["pytest>=8"]
 
 [project.scripts]
-desktop-mcp = "desktop_mcp.server:main"
+desktop-mcp = "desktop_mcp.cli:main"
 desktop-mcp-doctor = "desktop_mcp.doctor:main"
 desktop-plan = "desktop_mcp.plan:main"
 

@@ -1,22 +1,27 @@
 # Packaging and installation plan
 
-Status: first packaged version implemented and tested on Omarchy; ws205 testing
-is pending.
+Status: first packaged version installed on Omarchy and ws205; install UX is
+one command.
 
 ## First packaged version
 
 Implemented in this checkout:
 
 - `scripts/release.sh` builds a wheel, `wheelhouse-cp312` and
-  `wheelhouse-cp314`, `install.sh`, and `SHA256SUMS` under `dist/`.
-- `scripts/install.sh` is a per-user, offline-capable installer with
-  `--check`, `--dry-run`, `--yes`, `--no-system`, `--setup-uinput`, `--system`,
-  `--python`, and `--prefix`/`--bin-dir`. It discovers a `gi`-capable Python,
-  creates the venv, installs from the wheelhouse, writes wrappers, and runs the
-  install-time doctor.
-- `desktop-mcp-doctor --no-session` checks an SSH install without Hyprland:
-  Python/GI, binaries, ydotool version/daemon/socket, `/dev/uinput` access,
-  credentials, and config permissions.
+  `wheelhouse-cp314`, `install.sh`, `SHA256SUMS`, and the ydotool backport
+  under `dist/`.
+- `scripts/install.sh` has no required flags. `sudo ./install.sh` is a system
+  install (`/opt/desktop-mcp`, `/usr/local/bin/desktop-mcp`); `./install.sh` is
+  a per-user install (`~/.local`). Both install host packages, the ydotool
+  backport, the udev rule, and the user unit, then run the doctor as the target
+  user. Optional flags: `--dry-run`, `--check`, `--skip-packages`,
+  `--no-uinput`, `--offline`, `--python`, `--prefix`, `--bin-dir`.
+- `desktop-mcp doctor` is a subcommand of the installed command, with
+  `--no-session` for SSH checks and `--json` for automation. `--version`
+  prints the version. The old `desktop-mcp-doctor` console script remains only
+  inside the venv as a compatibility alias.
+- The installer exposes one command, `desktop-mcp`. On a system install it
+  removes an earlier per-user wrapper so PATH resolves to `/usr/local/bin`.
 - `packaging/PKGBUILD` and `packaging/desktop-mcp.install` are the Arch package
   template.
 - `packaging/ydotool-backport/` contains the verified official Ubuntu 26.04
@@ -28,21 +33,27 @@ Implemented in this checkout:
 
 Verified on Omarchy:
 
-- installed from a **copied** `dist/` into a temporary per-user prefix,
-  offline, with no repository checkout;
+- installed from a **copied** `dist/` into a temporary per-user prefix and into
+  a temporary system prefix, with no repository checkout;
 - full doctor: 26/26; install-time doctor: 21/21;
-- installed wrapper exposes exactly one `desktop` tool and `observe` works;
+- installed command exposes exactly one `desktop` tool and `observe` works;
+- `desktop-mcp --version`, `desktop-mcp doctor`, and `desktop-mcp --help` work;
 - `--check` passes; `--dry-run` creates nothing; `SHA256SUMS` verifies;
-- 90 unit tests pass.
+- 98 unit tests pass.
+
+Verified on ws205 (Ubuntu 24.04.5):
+
+- per-user 0.1.1 install: full doctor 26/26, ydotool 1.0.4-3 active,
+  `/dev/uinput` writable, keyring provider works;
+- one `desktop` tool, `observe` works.
 
 Not yet verified:
 
-- `makepkg` build of the PKGBUILD (makedepends not installed in this run);
-- the real `--setup-uinput` sudo path (this machine's `/dev/uinput` is already
-  writable);
-- ws205's Ubuntu 24.04 install. The bundled ydotool 1.0.4 binary's dependencies
-  were checked against noble (`libc6 2.39 >= 2.34`,
-  `init-system-helpers 1.66 >= 1.52`), but it has not been installed on noble;
+- the 0.1.2 system install with `sudo` on ws205 and Omarchy (sudo requires a
+  password; the copy-to-temp-prefix path is verified);
+- `makepkg` build of the PKGBUILD (metadata validates; makedepends not
+  installed here);
+- the real udev write path (this machine's `/dev/uinput` is already writable);
 - a native noble rebuild of ydotool (`build.sh --native`) and the optional
   Docker build.
 
@@ -53,7 +64,7 @@ and on Omarchy/Arch from a versioned artifact, without transferring this
 checkout as the installation method. Development stays in this repository.
 
 The install must be reproducible, declare its host dependencies, set up
-`ydotool`/`uinput` correctly, and prove itself with `desktop-mcp-doctor`.
+`ydotool`/`uinput` correctly, and prove itself with `desktop-mcp doctor`.
 
 ## Target facts
 
@@ -145,7 +156,7 @@ It should:
   key;
 - set up `ydotool` and `uinput` only through the explicit `--setup-uinput`
   path;
-- run `desktop-mcp-doctor` and exit non-zero if a required check fails.
+- run `desktop-mcp doctor` and exit non-zero if a required check fails.
 
 ## Dependency matrix
 

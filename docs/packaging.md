@@ -8,7 +8,7 @@ That split is deliberate. A fully static binary would have to bundle
 PyGObject/AT-SPI, a D-Bus session, the Hyprland socket, and Wayland client
 libraries. Those are ABI- and session-bound; bundling them produces a fragile
 artifact. The supported shape is a wheel plus a declared host dependency set,
-with `desktop-mcp-doctor` proving the install.
+with `desktop-mcp doctor` proving the install.
 
 ## Runtime matrix
 
@@ -27,7 +27,7 @@ with `desktop-mcp-doctor` proving the install.
 | Desktop notifications | `libnotify` (`notify-send`) | host, optional |
 | Credential provider | any executable | user's choice |
 
-`desktop-mcp-doctor` is the contract: it checks every row it can observe and
+`desktop-mcp doctor` is the contract: it checks every row it can observe and
 prints the exact fix for a missing one. `--json` is for CI and installers.
 
 ## Install from the repository
@@ -55,7 +55,7 @@ Use `scripts/setup.sh --check` on a machine that is already installed. Use
 ```sh
 uv venv --system-site-packages .venv
 uv sync
-.venv/bin/desktop-mcp-doctor
+.venv/bin/desktop-mcp doctor
 .venv/bin/desktop-mcp
 ```
 
@@ -89,8 +89,8 @@ optdepends=(
 
 The package must not depend on `secret-tool`, 1Password, or any specific
 credential provider. Those are user choices. The wrapper should exec the
-installed console script so `desktop-mcp-doctor` and `desktop-plan` are on
-`PATH`.
+installed console script so `desktop-mcp` is on `PATH`; `doctor` is a
+subcommand of that one command.
 
 Python dependencies that are not in the distribution repositories can be
 vendored into the package's private site directory or declared as AUR
@@ -140,7 +140,7 @@ personal secret reference.
 ## Release checks
 
 - `uv run pytest`
-- `uv run desktop-mcp-doctor --json`
+- `uv run desktop-mcp doctor --json`
 - `scripts/setup.sh --check`
 - `uv run python scripts/workbench_test.py` (deterministic executor contract)
 - `uv run python scripts/goal_test.py --chooser heuristic` (offline decider)

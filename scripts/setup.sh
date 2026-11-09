@@ -39,7 +39,7 @@ run_doctor() {
     echo "  curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
     exit 1
   fi
-  uv run --directory "$ROOT" desktop-mcp-doctor "$@"
+  uv run --directory "$ROOT" desktop-mcp doctor "$@"
 }
 
 if (( CHECK_ONLY )); then

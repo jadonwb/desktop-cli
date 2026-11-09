@@ -132,16 +132,24 @@ development machine:
 scripts/release.sh
 ```
 
-Copy `dist/` to the target and run:
+Copy `dist/` to the target and run one command:
 
 ```sh
-./install.sh --dry-run
-./install.sh --offline --setup-uinput
+sudo ./install.sh     # system install: /usr/local/bin/desktop-mcp
 ```
 
-The installer is per-user, creates a `--system-site-packages` venv, installs the
-wheel from the bundled wheelhouse, writes wrappers, sets up `/dev/uinput` with
-your consent, enables the ydotool user unit, and runs the install-time doctor.
+or, without root:
+
+```sh
+./install.sh          # per-user install: ~/.local/bin/desktop-mcp
+```
+
+The installer detects the mode from the user, installs host packages and the
+bundled ydotool 1.0.4 backport, creates a `--system-site-packages` venv, writes
+one `desktop-mcp` command, sets up `/dev/uinput`, enables the ydotool user unit,
+and runs `desktop-mcp doctor` automatically. A system install also removes an
+earlier per-user wrapper so PATH resolves to `/usr/local/bin`.
+
 See [docs/install.md](docs/install.md) for Arch, Ubuntu, SSH, sudo, and offline
 details. The Arch package template is in `packaging/PKGBUILD`.
 
@@ -163,13 +171,13 @@ Manual alternative:
 uv venv --system-site-packages .venv
 uv sync --extra dev
 uv run pytest
-uv run desktop-mcp-doctor
+uv run desktop-mcp doctor
 ```
 
 Check the environment before registering the server:
 
 ```sh
-uv run desktop-mcp-doctor --json
+uv run desktop-mcp doctor --json
 ```
 
 Run the server directly:
@@ -262,7 +270,7 @@ Provider examples: `["secret-tool", "lookup", "service", "my-service", "key",
 "typesafe"]`. Keep the provider in the MCP client environment or your own
 config; do not put a real key or personal secret reference in this repository.
 The key is never logged or returned by the tool. `config.redacted()` is the only
-safe way to display settings, and `desktop-mcp-doctor` reports only the generic
+safe way to display settings, and `desktop-mcp doctor` reports only the generic
 source.
 
 ## Session environment
@@ -286,7 +294,7 @@ Static checks:
 
 ```sh
 uv run pytest
-uv run desktop-mcp-doctor
+uv run desktop-mcp doctor
 ```
 
 Live checks (open and close test windows; each sends a desktop notification first):

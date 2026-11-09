@@ -1,6 +1,6 @@
 """Dependency and session checks for a desktop-mcp install.
 
-``desktop-mcp-doctor`` is the setup and support entry point. It reports what is
+``desktop-mcp doctor`` is the setup and support entry point. It reports what is
 present, what is missing, and the exact command that fixes a missing piece. It
 never prints a credential; it only reports the generic source a key came from.
 
@@ -444,7 +444,7 @@ def _render(result: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="desktop-mcp-doctor",
+        prog="desktop-mcp doctor",
         description="Check desktop-mcp dependencies, session state, and credentials.",
     )
     parser.add_argument("--json", action="store_true", help="print machine-readable JSON")
@@ -454,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
         help="skip session/Hyprland/AT-SPI desktop checks (for SSH installs)",
     )
     parser.add_argument(
-        "--version", action="version", version=f"desktop-mcp-doctor {__version__}"
+        "--version", action="version", version=f"desktop-mcp doctor {__version__}"
     )
     args = parser.parse_args(argv)
 

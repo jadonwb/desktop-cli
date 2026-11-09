@@ -1,40 +1,45 @@
 #!/usr/bin/env bash
-# Install desktop-mcp from a release directory.
+# Install desktop-mcp.
 #
 #   ./install.sh                 per-user install into ~/.local
+#   sudo ./install.sh            system install into /opt and /usr/local/bin
 #   ./install.sh --dry-run       print every action, change nothing
-#   ./install.sh --check         run the installed doctor only
+#   ./install.sh --check         run the installed doctor and exit
+#   ./install.sh --skip-packages do not install host packages
+#   ./install.sh --no-uinput     do not configure /dev/uinput
 #   ./install.sh --offline       require the bundled wheelhouse
-#   ./install.sh --no-system     do not install host packages
-#   ./install.sh --setup-uinput  install the udev rule and user unit (sudo)
-#   ./install.sh --ydotool-deb PATH  install a local ydotool 1.0.4 backport
-#   ./install.sh --system        system install under /opt (run as root)
+#   ./install.sh --prefix DIR --bin-dir DIR
+#   ./install.sh --python PATH
+#   ./install.sh --wheel PATH --wheelhouse DIR
+#   ./install.sh --ydotool-deb PATH
 #
-# The release directory must contain the wheel and (for offline) a
+# The release directory must contain the wheel and (offline) a
 # wheelhouse-<cpXXX> directory. See docs/install.md.
 set -euo pipefail
 IFS=$'\n\t'
+umask 022
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PREFIX="${HOME}/.local/share/desktop-mcp"
-BIN_DIR="${HOME}/.local/bin"
-SYSTEM=0
-CHECK_ONLY=0
+
 DRY_RUN=0
-ASSUME_YES=0
+CHECK_ONLY=0
 OFFLINE=auto
-NO_SYSTEM=0
-SETUP_UINPUT=0
+SKIP_PACKAGES=0
+SETUP_UINPUT=1
 WITH_DEV=0
+FORCE_SYSTEM=0
+FORCE_USER=0
 PYTHON_OVERRIDE=""
 WHEEL_OVERRIDE=""
 WHEELHOUSE_OVERRIDE=""
 YDB_DEB_OVERRIDE=""
+PREFIX_OVERRIDE=""
+BIN_OVERRIDE=""
 RELOGIN=0
 YDOTOOL_OK=1
 
 usage() {
-  sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -50,33 +55,52 @@ warn() {
   printf 'warning: %s\n' "$*" >&2
 }
 
-run() {
+have() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+# Run a command as root. Under sudo this prints the sudo form in a dry run.
+run_root() {
   if (( DRY_RUN )); then
-    printf '  +'
+    if (( EUID == 0 )); then
+      printf '  +'
+    else
+      printf '  + sudo'
+    fi
     printf ' %q' "$@"
     printf '\n'
-  else
+    return 0
+  fi
+  if (( EUID == 0 )); then
     "$@"
+  else
+    sudo "$@"
   fi
 }
 
-have() {
-  command -v "$1" >/dev/null 2>&1
+as_root() {
+  if (( EUID == 0 )); then
+    "$@"
+  else
+    sudo "$@"
+  fi
 }
 
 while (($#)); do
   case "$1" in
     --check) CHECK_ONLY=1 ;;
     --dry-run) DRY_RUN=1 ;;
-    --yes|-y) ASSUME_YES=1 ;;
+    --yes|-y) : ;;  # accepted for compatibility; the installer has no prompts
     --offline) OFFLINE=yes ;;
     --online) OFFLINE=no ;;
-    --no-system) NO_SYSTEM=1 ;;
-    --setup-uinput) SETUP_UINPUT=1 ;;
+    --skip-packages|--no-system) SKIP_PACKAGES=1 ;;
+    --no-uinput) SETUP_UINPUT=0 ;;
+    --setup-uinput) SETUP_UINPUT=1 ;;  # now the default; accepted for compatibility
     --with-dev) WITH_DEV=1 ;;
-    --system) SYSTEM=1; PREFIX=/opt/desktop-mcp; BIN_DIR=/usr/local/bin ;;
-    --prefix) shift; PREFIX="${1:?--prefix needs a directory}" ;;
-    --bin-dir) shift; BIN_DIR="${1:?--bin-dir needs a directory}" ;;
+    --system) FORCE_SYSTEM=1 ;;
+    --user) FORCE_USER=1 ;;
+    --prefix) shift; PREFIX_OVERRIDE="${1:?--prefix needs a directory}" ;;
+    --bin-dir) shift; BIN_OVERRIDE="${1:?--bin-dir needs a directory}" ;;
     --python) shift; PYTHON_OVERRIDE="${1:?--python needs an interpreter}" ;;
     --wheel) shift; WHEEL_OVERRIDE="${1:?--wheel needs a path}" ;;
     --wheelhouse) shift; WHEELHOUSE_OVERRIDE="${1:?--wheelhouse needs a path}" ;;
@@ -87,19 +111,78 @@ while (($#)); do
   shift
 done
 
-if (( SYSTEM )) && (( EUID != 0 )); then
-  die "--system requires root; run with sudo or use the per-user installer"
+# ---- mode ------------------------------------------------------------------
+if (( EUID == 0 )); then
+  (( FORCE_USER )) && die "a per-user install runs as your user, not root: rerun without sudo"
+  SYSTEM=1
+else
+  (( FORCE_SYSTEM )) && die "a system install needs root: sudo ./install.sh"
+  SYSTEM=0
 fi
-if (( SYSTEM )) && (( EUID == 0 )) && [[ -n ${SUDO_USER:-} ]]; then
-  # Keep the wrapper readable by users.
-  chmod 755 "$PREFIX" "$BIN_DIR" 2>/dev/null || true
+
+if (( SYSTEM )); then
+  PREFIX="${PREFIX_OVERRIDE:-/opt/desktop-mcp}"
+  BIN_DIR="${BIN_OVERRIDE:-/usr/local/bin}"
+  TARGET_USER="${SUDO_USER:-}"
+  [[ "$TARGET_USER" == "root" ]] && TARGET_USER=""
+else
+  PREFIX="${PREFIX_OVERRIDE:-${HOME}/.local/share/desktop-mcp}"
+  BIN_DIR="${BIN_OVERRIDE:-${HOME}/.local/bin}"
+  TARGET_USER="$(id -un)"
 fi
+
+TARGET_UID=""
+TARGET_HOME=""
+if [[ -n "$TARGET_USER" ]]; then
+  TARGET_UID="$(id -u "$TARGET_USER" 2>/dev/null || true)"
+  TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+fi
+TARGET_RUNTIME="${TARGET_UID:+/run/user/$TARGET_UID}"
+
+# Run a command as the user who owns the install. Used for the doctor and the
+# per-user ydotool unit when the installer itself runs under sudo.
+as_target() {
+  if [[ -z "$TARGET_USER" || "$TARGET_USER" == "$(id -un)" ]]; then
+    "$@"
+    return
+  fi
+  if have runuser; then
+    runuser -u "$TARGET_USER" -- env \
+      XDG_RUNTIME_DIR="$TARGET_RUNTIME" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=$TARGET_RUNTIME/bus" \
+      "$@"
+  else
+    sudo -u "$TARGET_USER" env \
+      XDG_RUNTIME_DIR="$TARGET_RUNTIME" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=$TARGET_RUNTIME/bus" \
+      "$@"
+  fi
+}
+
+run_target() {
+  if (( DRY_RUN )); then
+    printf '  +'
+    [[ -n "$TARGET_USER" && "$TARGET_USER" != "$(id -un)" ]] && printf ' [%s]' "$TARGET_USER"
+    printf ' %q' "$@"
+    printf '\n'
+    return 0
+  fi
+  as_target "$@"
+}
+
+target_has_session() {
+  [[ -n "$TARGET_RUNTIME" && -d "$TARGET_RUNTIME/hypr" ]]
+}
 
 # ---- installed check -------------------------------------------------------
 if (( CHECK_ONLY )); then
-  [[ -x "$PREFIX/venv/bin/desktop-mcp-doctor" ]] || \
-    die "no installed venv at $PREFIX; run install.sh first"
-  exec "$PREFIX/venv/bin/desktop-mcp-doctor" --no-session
+  BIN="$(command -v desktop-mcp 2>/dev/null || true)"
+  [[ -n "$BIN" ]] || BIN="$BIN_DIR/desktop-mcp"
+  [[ -x "$BIN" ]] || die "desktop-mcp is not installed; run ./install.sh first"
+  doctor_args=(doctor)
+  target_has_session || doctor_args+=(--no-session)
+  as_target "$BIN" "${doctor_args[@]}"
+  exit $?
 fi
 
 # ---- distro ----------------------------------------------------------------
@@ -112,7 +195,9 @@ fi
 OS_ID="${ID:-unknown}"
 OS_VER="${VERSION_ID:-}"
 DISTRO="${PRETTY_NAME:-$OS_ID $OS_VER}"
-note "desktop-mcp installer: $DISTRO"
+MODE="per-user"
+(( SYSTEM )) && MODE="system"
+note "desktop-mcp installer: $DISTRO ($MODE)"
 if (( DRY_RUN )); then note "dry run: no files or packages will be changed"; fi
 
 # ---- ydotool 1.0.4 backport ------------------------------------------------
@@ -138,9 +223,8 @@ fi
 
 # ---- host packages ---------------------------------------------------------
 install_host_packages() {
-  if (( NO_SYSTEM )); then
-    note "skipping host packages (--no-system)"
-    [[ -z "$YDB_DEB" ]] || note "skipping the ydotool backport too (--no-system)"
+  if (( SKIP_PACKAGES )); then
+    note "skipping host packages (--skip-packages)"
     return
   fi
   case "$OS_ID" in
@@ -148,39 +232,63 @@ install_host_packages() {
       local packages=(python python-gobject at-spi2-core grim wtype ydotool imagemagick libnotify)
       have hyprctl || packages+=(hyprland)
       note "host packages (pacman): ${packages[*]}"
-      if (( DRY_RUN )); then
-        run sudo pacman -S --needed "${packages[@]}"
-      else
-        sudo pacman -S --needed "${packages[@]}"
-      fi
+      run_root pacman -S --needed --noconfirm "${packages[@]}"
       ;;
     ubuntu|debian)
       local packages=(python3 python3-venv python3-gi gir1.2-atspi-2.0 at-spi2-core grim wtype imagemagick libnotify-bin)
       have hyprctl || die "Hyprland is missing. Enable ppa:cppiber/hyprland, install hyprland, then rerun."
       note "host packages (apt): ${packages[*]}"
-      if (( DRY_RUN )); then
-        run sudo apt-get update
-        run sudo apt-get install -y "${packages[@]}"
-        if [[ -n "$YDB_DEB" ]]; then
-          run sudo apt-get install -y "$YDB_DEB"
-        fi
-      else
-        sudo apt-get update
-        sudo apt-get install -y "${packages[@]}"
-        if [[ -n "$YDB_DEB" ]]; then
-          sudo apt-get install -y "$YDB_DEB"
-        elif ! have ydotool; then
-          warn "no ydotool 1.0.4 backport in this release; pointer/scroll/drag will be unavailable"
-          YDOTOOL_OK=0
-        fi
+      run_root apt-get update
+      run_root apt-get install -y --no-install-recommends "${packages[@]}"
+      if [[ -n "$YDB_DEB" ]]; then
+        run_root apt-get install -y "$YDB_DEB"
+      elif ! have ydotool; then
+        warn "no ydotool 1.0.4 backport in this release; pointer/scroll/drag will be unavailable"
+        YDOTOOL_OK=0
       fi
       ;;
     *)
       warn "unsupported distro $OS_ID; install the host packages listed in docs/install.md"
-      NO_SYSTEM=1
       ;;
   esac
 }
+
+# ---- python ----------------------------------------------------------------
+# The venv must see the system PyGObject/Atspi typelib. A newer Python cannot
+# import a C extension built for the system Python, so validate the interpreter
+# instead of assuming a version.
+python_ok() {
+  "$1" -c 'import gi; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi' >/dev/null 2>&1
+}
+
+# Prefer uv when it is available to this user; the venv module is the fallback.
+UV=""
+if have uv; then
+  UV="$(command -v uv)"
+elif (( ! SYSTEM )); then
+  if have mise && mise which uv >/dev/null 2>&1; then
+    UV="$(mise which uv)"
+  elif [[ -x "$HOME/.local/share/mise/shims/uv" ]]; then
+    UV="$HOME/.local/share/mise/shims/uv"
+  fi
+fi
+
+install_host_packages
+
+PY=""
+if [[ -n "$PYTHON_OVERRIDE" ]]; then
+  have "$PYTHON_OVERRIDE" || die "python not found: $PYTHON_OVERRIDE"
+  python_ok "$PYTHON_OVERRIDE" || \
+    die "$PYTHON_OVERRIDE cannot import gi/Atspi; use the system Python or install matching PyGObject"
+  PY="$PYTHON_OVERRIDE"
+else
+  for candidate in python3 python3.12 python3.13 python3.14 python; do
+    have "$candidate" || continue
+    if python_ok "$candidate"; then PY="$candidate"; break; fi
+  done
+fi
+[[ -n "$PY" ]] || die "no Python can import gi/Atspi. Install python3-gi/gir1.2-atspi-2.0 (Ubuntu) or python-gobject (Arch)."
+note "python: $PY ($("$PY" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))'))"
 
 # Returns the installed ydotool version (for example 1.0.4 or 0.1.8).
 ydotool_version() {
@@ -201,10 +309,8 @@ check_ydotool() {
     YDOTOOL_OK=0
     return
   fi
-  # Compare major.minor; 1.0.4 is the first supported release.
-  local major minor
+  local major
   major="$(printf '%s' "$version" | sed -E 's/^([0-9]+)\..*/\1/; t; s/.*/0/')"
-  minor="$(printf '%s' "$version" | sed -E 's/^[0-9]+\.([0-9]+).*/\1/; t; s/.*/0/')"
   if (( major < 1 )); then
     warn "ydotool $version is too old; install the 1.0.4 backport (Ubuntu 24.04) or a newer package"
     YDOTOOL_OK=0
@@ -212,50 +318,26 @@ check_ydotool() {
   note "ydotool version: $version"
 }
 
-install_host_packages
 check_ydotool
-
-# ---- python ----------------------------------------------------------------
-# The venv must see the system PyGObject/Atspi typelib. A newer Python cannot
-# import a C extension built for the system Python, so validate the interpreter
-# instead of assuming a version.
-python_ok() {
-  "$1" -c 'import gi; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi' >/dev/null 2>&1
-}
-
-PY=""
-if [[ -n "$PYTHON_OVERRIDE" ]]; then
-  have "$PYTHON_OVERRIDE" || die "python not found: $PYTHON_OVERRIDE"
-  python_ok "$PYTHON_OVERRIDE" || \
-    die "$PYTHON_OVERRIDE cannot import gi/Atspi; use the system Python or install matching PyGObject"
-  PY="$PYTHON_OVERRIDE"
-else
-  for candidate in python3 python3.12 python3.13 python3.14 python; do
-    have "$candidate" || continue
-    if python_ok "$candidate"; then PY="$candidate"; break; fi
-  done
-fi
-[[ -n "$PY" ]] || die "no Python can import gi/Atspi. Install python3-gi/gir1.2-atspi-2.0 (Ubuntu) or python-gobject (Arch)."
-note "python: $PY ($("$PY" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))'))"
-
-# Prefer mise-managed uv when it is not on PATH; uv is optional.
-UV=""
-if have uv; then
-  UV="$(command -v uv)"
-elif have mise && mise which uv >/dev/null 2>&1; then
-  UV="$(mise which uv)"
-elif [[ -x "$HOME/.local/share/mise/shims/uv" ]]; then
-  UV="$HOME/.local/share/mise/shims/uv"
-fi
 
 # ---- venv -----------------------------------------------------------------
 VENV="$PREFIX/venv"
 if [[ ! -x "$VENV/bin/python" ]]; then
-  run mkdir -p "$PREFIX" "$BIN_DIR"
-  if [[ -n "$UV" ]]; then
-    run "$UV" venv --python "$PY" --system-site-packages "$VENV"
+  note "creating $VENV"
+  if (( DRY_RUN )); then
+    printf '  + mkdir -p %q %q\n' "$PREFIX" "$BIN_DIR"
+    if [[ -n "$UV" ]]; then
+      printf '  + %q venv --python %q --system-site-packages %q\n' "$UV" "$PY" "$VENV"
+    else
+      printf '  + %q -m venv --system-site-packages %q\n' "$PY" "$VENV"
+    fi
   else
-    run "$PY" -m venv --system-site-packages "$VENV"
+    mkdir -p "$PREFIX" "$BIN_DIR"
+    if [[ -n "$UV" ]]; then
+      "$UV" venv --python "$PY" --system-site-packages "$VENV"
+    else
+      "$PY" -m venv --system-site-packages "$VENV"
+    fi
   fi
 fi
 
@@ -307,9 +389,20 @@ if (( WITH_DEV )); then
   INSTALL_CMD+=(pytest)
 fi
 note "installing $(basename "$WHEEL")${WHEELHOUSE:+ from $(basename "$WHEELHOUSE")}"
-run "${INSTALL_CMD[@]}"
+if (( DRY_RUN )); then
+  printf '  +'
+  printf ' %q' "${INSTALL_CMD[@]}"
+  printf '\n'
+else
+  "${INSTALL_CMD[@]}"
+fi
 
-# ---- wrappers --------------------------------------------------------------
+# The system venv is read and executed by every user.
+if (( SYSTEM )) && (( ! DRY_RUN )); then
+  chmod -R a+rX "$PREFIX"
+fi
+
+# ---- command ---------------------------------------------------------------
 write_wrapper() {
   local target="$1" command="$2"
   if (( DRY_RUN )); then
@@ -320,87 +413,137 @@ write_wrapper() {
   chmod 755 "$target"
 }
 
-run mkdir -p "$BIN_DIR"
+if (( ! DRY_RUN )); then
+  mkdir -p "$BIN_DIR"
+fi
 write_wrapper "$BIN_DIR/desktop-mcp" desktop-mcp
-write_wrapper "$BIN_DIR/desktop-mcp-doctor" desktop-mcp-doctor
-write_wrapper "$BIN_DIR/desktop-plan" desktop-plan
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) warn "$BIN_DIR is not on PATH; add it or call $BIN_DIR/desktop-mcp directly" ;;
 esac
 
-# ---- uinput / ydotool ------------------------------------------------------
-uinput_writable() {
-  "$PY" -c 'import os,sys; sys.exit(0 if os.access("/dev/uinput", os.W_OK) else 1)' >/dev/null 2>&1
+# A system install owns the command. Remove the per-user wrappers written by an
+# earlier per-user install so PATH resolves to /usr/local/bin.
+if (( SYSTEM )) && [[ -n "$TARGET_HOME" ]]; then
+  user_bin="$TARGET_HOME/.local/bin"
+  for name in desktop-mcp desktop-mcp-doctor desktop-plan; do
+    file="$user_bin/$name"
+    [[ -f "$file" ]] || continue
+    if grep -qs 'desktop-mcp/venv/bin' "$file"; then
+      note "removing the earlier per-user wrapper $file"
+      if (( DRY_RUN )); then
+        printf '  + rm -f %q\n' "$file"
+      else
+        rm -f "$file"
+      fi
+    fi
+  done
+fi
+
+# ---- uinput ----------------------------------------------------------------
+uinput_group() {
+  local group=""
+  if [[ -e /dev/uinput ]]; then
+    group="$(stat -c '%G' /dev/uinput 2>/dev/null || true)"
+  fi
+  if [[ -z "$group" || "$group" == "root" ]]; then
+    if [[ "$OS_ID" == ubuntu || "$OS_ID" == debian ]]; then
+      group="input"
+    else
+      group="uinput"
+    fi
+  fi
+  printf '%s\n' "$group"
 }
 
-uinput_rule='KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"'
-
-setup_uinput() {
-  note "configuring /dev/uinput"
-  if (( DRY_RUN )); then
-    printf '  + printf %%s\\n %q | sudo tee /etc/udev/rules.d/80-uinput.rules\n' "$uinput_rule"
-    run sudo udevadm control --reload-rules
-    run sudo udevadm trigger /dev/uinput
-    printf '  + optionally: sudo usermod -aG input %s\n' "${SUDO_USER:-$USER}"
+target_can_write_uinput() {
+  [[ -e /dev/uinput ]] || return 1
+  if [[ -z "$TARGET_USER" || "$TARGET_USER" == "$(id -un)" ]]; then
+    [[ -w /dev/uinput ]]
     return
   fi
-  if [[ ! -f /etc/udev/rules.d/80-uinput.rules ]] || \
-     ! grep -qF "$uinput_rule" /etc/udev/rules.d/80-uinput.rules 2>/dev/null; then
-    printf '%s\n' "$uinput_rule" | sudo tee /etc/udev/rules.d/80-uinput.rules >/dev/null
+  if have runuser; then
+    runuser -u "$TARGET_USER" -- test -w /dev/uinput 2>/dev/null
+  else
+    sudo -u "$TARGET_USER" test -w /dev/uinput 2>/dev/null
   fi
-  sudo udevadm control --reload-rules
-  sudo udevadm trigger /dev/uinput
-  local group
-  group="$(stat -c '%G' /dev/uinput 2>/dev/null || printf 'input')"
-  if ! id -nG "${SUDO_USER:-$USER}" | tr ' ' '\n' | grep -qx "$group"; then
-    sudo usermod -aG "$group" "${SUDO_USER:-$USER}"
+}
+
+setup_uinput() {
+  local group rule
+  group="$(uinput_group)"
+  rule="KERNEL==\"uinput\", GROUP=\"$group\", MODE=\"0660\", OPTIONS+=\"static_node=uinput\""
+  note "configuring /dev/uinput (group $group)"
+
+  if (( DRY_RUN )); then
+    printf '  + printf %%s\\n %q | sudo tee /etc/udev/rules.d/80-uinput.rules\n' "$rule"
+    run_root udevadm control --reload-rules
+    if [[ -e /dev/uinput ]]; then
+      run_root udevadm trigger /dev/uinput
+    fi
+    if [[ -n "$TARGET_USER" ]] && ! id -nG "$TARGET_USER" | tr ' ' '\n' | grep -qx "$group"; then
+      printf '  + sudo usermod -aG %q %q\n' "$group" "$TARGET_USER"
+    fi
+    return
+  fi
+
+  local rule_file=/etc/udev/rules.d/80-uinput.rules
+  if [[ ! -f "$rule_file" ]] || ! grep -qxF "$rule" "$rule_file" 2>/dev/null; then
+    printf '%s\n' "$rule" | as_root tee "$rule_file" >/dev/null
+  fi
+  as_root udevadm control --reload-rules
+  if [[ -e /dev/uinput ]]; then
+    as_root udevadm trigger /dev/uinput
+  fi
+
+  if [[ -n "$TARGET_USER" ]] && ! id -nG "$TARGET_USER" | tr ' ' '\n' | grep -qx "$group"; then
+    note "adding $TARGET_USER to group $group"
+    as_root usermod -aG "$group" "$TARGET_USER"
     RELOGIN=1
   fi
 }
 
-if uinput_writable; then
-  note "/dev/uinput is writable"
-elif (( SETUP_UINPUT )); then
-  setup_uinput
+if (( SETUP_UINPUT )); then
+  if target_can_write_uinput; then
+    note "/dev/uinput is writable"
+  elif (( DRY_RUN )); then
+    setup_uinput
+  else
+    setup_uinput
+    if target_can_write_uinput; then
+      note "/dev/uinput is writable"
+    fi
+  fi
 else
-  note "/dev/uinput is not writable"
-  cat <<EOF
-  Run the installer with --setup-uinput to apply:
-    $uinput_rule
-    sudo udevadm control --reload-rules
-    sudo udevadm trigger /dev/uinput
-    (only if needed) sudo usermod -aG <group> $USER
-  Then log out and back in if the group changed.
-EOF
+  note "skipping /dev/uinput setup (--no-uinput)"
 fi
 
-# The user unit is per-user; no sudo.
+# The ydotool service is a user unit; it needs the graphical user session.
 unit=""
-for candidate in ydotool.service ydotoold.service; do
-  if systemctl --user list-unit-files "$candidate" >/dev/null 2>&1; then
-    unit="$candidate"
-    break
-  fi
-done
+if as_target systemctl --user list-unit-files ydotool.service >/dev/null 2>&1; then
+  unit=ydotool.service
+elif as_target systemctl --user list-unit-files ydotoold.service >/dev/null 2>&1; then
+  unit=ydotoold.service
+fi
 if [[ -n "$unit" ]]; then
-  note "enabling $unit (user)"
-  run systemctl --user enable --now "$unit" || warn "could not enable $unit over this session; run it from the graphical session"
+  note "enabling $unit"
+  run_target systemctl --user enable --now "$unit" || \
+    warn "could not enable $unit from this session; run it from the graphical session"
 else
   warn "no ydotool user unit found; install the distro unit or create one (see docs/install.md)"
 fi
 
 # ---- doctor ----------------------------------------------------------------
-note "running the install-time doctor (session checks skipped)"
-doctor_status=0
-if (( DRY_RUN )); then
-  printf '  + %s --no-session\n' "$VENV/bin/desktop-mcp-doctor"
-else
-  "$VENV/bin/desktop-mcp-doctor" --no-session || doctor_status=$?
+note "checking the installation"
+doctor_args=(doctor)
+if ! target_has_session; then
+  doctor_args+=(--no-session)
 fi
+doctor_status=0
+run_target "$BIN_DIR/desktop-mcp" "${doctor_args[@]}" || doctor_status=$?
 
 if (( RELOGIN )); then
-  warn "log out and back in for the uinput group change; the full doctor will fail until then"
+  warn "log out and back in for the /dev/uinput group change"
 fi
 if (( YDOTOOL_OK == 0 )); then
   warn "ydotool is missing or older than 1.0.4; pointer/scroll/drag will not work until it is fixed"
@@ -409,21 +552,20 @@ fi
 cat <<EOF
 
 Installed:
-  binary   $BIN_DIR/desktop-mcp
-  venv     $VENV
-  doctor   $BIN_DIR/desktop-mcp-doctor
+  command   $BIN_DIR/desktop-mcp
+  venv      $VENV
 
-OpenCode MCP snippet (keep the key provider personal):
+MCP client:
   "desktop": {
     "type": "local",
-    "command": ["$BIN_DIR/desktop-mcp"],
+    "command": ["desktop-mcp"],
     "environment": {
       "TYPESAFE_API_KEY_COMMAND": "<your provider command>"
     }
   }
 
-Run the full doctor from the graphical session:
-  $BIN_DIR/desktop-mcp-doctor
+Check it again:
+  desktop-mcp doctor
 EOF
 
 exit "$doctor_status"

@@ -81,7 +81,7 @@ def _post(payload: dict[str, Any], timeout: float) -> dict[str, Any]:
             "backend_unavailable",
             "Jev is not configured; set TYPESAFE_API_KEY, put typesafe_api_key "
             "in ~/.config/desktop-mcp/config.json, or set "
-            "TYPESAFE_API_KEY_COMMAND (run desktop-mcp-doctor)",
+            "TYPESAFE_API_KEY_COMMAND (run desktop-mcp doctor)",
         )
 
     base = str(config.get("typesafe_base_url")).rstrip("/")
@@ -270,7 +270,7 @@ def locate_many(
             "backend_unavailable",
             "Jev is not configured; set TYPESAFE_API_KEY, put typesafe_api_key "
             "in ~/.config/desktop-mcp/config.json, or set "
-            "TYPESAFE_API_KEY_COMMAND (run desktop-mcp-doctor)",
+            "TYPESAFE_API_KEY_COMMAND (run desktop-mcp doctor)",
         )
     descriptions = [str(value).strip() for value in descriptions or []]
     if not descriptions or any(not value for value in descriptions):
@@ -350,7 +350,7 @@ def find(
             "backend_unavailable",
             "Jev is not configured; set TYPESAFE_API_KEY, put typesafe_api_key "
             "in ~/.config/desktop-mcp/config.json, or set "
-            "TYPESAFE_API_KEY_COMMAND (run desktop-mcp-doctor)",
+            "TYPESAFE_API_KEY_COMMAND (run desktop-mcp doctor)",
         )
     if not image_path:
         raise ToolError(

@@ -516,5 +516,5 @@ Examples for other providers: `pass show typesafe`, `bw get password typesafe`,
 or a small script. The command's stderr is discarded, so a failing provider
 cannot leak a token through an error message. A missing key is reported as
 `backend_unavailable` by `chooser=jev`; the primitives and `op=plan` still work.
-`desktop-mcp-doctor` reports whether a key is configured and from which generic
+`desktop-mcp doctor` reports whether a key is configured and from which generic
 source, never the value.

@@ -753,7 +753,7 @@ def _make_chooser(args: dict[str, Any]) -> Any:
                 "backend_unavailable",
                 "chooser='jev' needs a TypeSafe key; set TYPESAFE_API_KEY, "
                 "typesafe_api_key in config.json, or TYPESAFE_API_KEY_COMMAND "
-                "(run desktop-mcp-doctor)",
+                "(run desktop-mcp doctor)",
             )
         return policy.JevChooser(
             use_image=_flag(args.get("image")),
