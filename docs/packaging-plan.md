@@ -127,23 +127,25 @@ online installs; include it for offline and reproducible installs.
 
 ### Installer behavior
 
-`install.sh` is idempotent and supports:
+`install.sh` is idempotent and needs no flags. `sudo ./install.sh` is a system
+install; `./install.sh` is per-user. Optional flags:
 
 ```text
 --check            run the doctor only
 --dry-run          print every planned action
---prefix DIR       user install root (default ~/.local/share/desktop-mcp)
---system           install under /opt/desktop-mcp and /usr/local/bin
+--prefix DIR       install root (default /opt/desktop-mcp or ~/.local/share/desktop-mcp)
+--bin-dir DIR      command directory (default /usr/local/bin or ~/.local/bin)
+--python PATH      force a gi-capable interpreter
 --offline          require dist/wheelhouse; do not use PyPI
---no-system        skip host package installation
---setup-uinput     install the udev rule and user unit (prompted, sudo)
+--skip-packages    skip host package installation
+--no-uinput        skip the udev rule and group setup
 --with-dev         install test dependencies
 ```
 
-It should:
+It does:
 
 - detect Arch, Ubuntu 24.04, and Ubuntu 26.04 from `/etc/os-release`;
-- install host packages with the distro package manager, with a clear prompt;
+- install host packages with the distro package manager (`--noconfirm`/`-y`);
 - create a venv with `python3 -m venv --system-site-packages` so `gi`/Atspi is
   visible, then install the wheel and wheelhouse. `uv` is available on ws205
   through mise (`mise which uv` / the shim, currently 0.13.7), but it is not on
@@ -151,12 +153,15 @@ It should:
   when resolved, otherwise `python3 -m venv`. Do not make `uv` a package
   dependency, and do not use `uv tool install` because it has no
   `--system-site-packages`;
-- write a `desktop-mcp` wrapper in the chosen bin directory;
+- write one `desktop-mcp` wrapper in the chosen bin directory;
+- on a system install, remove an earlier per-user wrapper so PATH resolves to
+  `/usr/local/bin`;
 - print an OpenCode MCP snippet with `TYPESAFE_API_KEY_COMMAND`; never store a
   key;
-- set up `ydotool` and `uinput` only through the explicit `--setup-uinput`
-  path;
-- run `desktop-mcp doctor` and exit non-zero if a required check fails.
+- set up `ydotool`, `/dev/uinput`, and the user unit automatically, and add the
+  target user to the device group only when needed;
+- run `desktop-mcp doctor` as the target user and exit non-zero if a required
+  check fails.
 
 ## Dependency matrix
 
@@ -281,12 +286,13 @@ test -w /dev/uinput
 systemctl --user enable --now ydotool.service
 ```
 
-If the user is not in the group named by the rule, `sudo usermod -aG <group>
-$USER` and a re-login are required. The installer must not do this silently;
-it should print the exact command or ask before the `--setup-uinput` path.
+If the user is not in the group named by the rule, the installer runs `sudo
+usermod -aG <group> $USER` and says a re-login is required. `--dry-run` prints
+every privileged action first.
 
-ws205 already has the user in `input`, but `/dev/uinput` is `root:root` 0600, so
-the udev rule is the missing piece and no re-login is expected there.
+ws205 has the user in `input` and `/dev/uinput` is `root:input` 0660, so the
+rule and membership are already satisfied there. Arch uses the `uinput` group,
+which the installer reads from the device instead of hardcoding a name.
 
 The client and daemon must agree on the socket. The doctor should check
 `YDOTOOL_SOCKET` and the actual socket path (`$XDG_RUNTIME_DIR/.ydotool_socket`
