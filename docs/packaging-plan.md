@@ -21,7 +21,7 @@ The install must be reproducible, declare its host dependencies, set up
 | ydotool | 1.0.4, packaged, user unit active | not installed |
 | `/dev/uinput` | `root:uinput` + ACL, user in `uinput`/`input` | `root:root` 0600, user in `input` |
 | `wtype` / `grim` | installed | installed |
-| `uv` / `pipx` | `uv` | `pipx`, no `uv` |
+| `uv` / `pipx` | `uv` | `uv` 0.13.7 via mise (not on default PATH), `pipx` |
 
 ## Recommended delivery
 
@@ -72,7 +72,12 @@ It should:
 - detect Arch, Ubuntu 24.04, and Ubuntu 26.04 from `/etc/os-release`;
 - install host packages with the distro package manager, with a clear prompt;
 - create a venv with `python3 -m venv --system-site-packages` so `gi`/Atspi is
-  visible, then install the wheel and wheelhouse;
+  visible, then install the wheel and wheelhouse. `uv` is available on ws205
+  through mise (`mise which uv` / the shim, currently 0.13.7), but it is not on
+  the default non-interactive `PATH`; use `uv venv --system-site-packages` only
+  when resolved, otherwise `python3 -m venv`. Do not make `uv` a package
+  dependency, and do not use `uv tool install` because it has no
+  `--system-site-packages`;
 - write a `desktop-mcp` wrapper in the chosen bin directory;
 - print an OpenCode MCP snippet with `TYPESAFE_API_KEY_COMMAND`; never store a
   key;
@@ -85,6 +90,7 @@ It should:
 | Need | Arch package | Ubuntu 24.04 package |
 | --- | --- | --- |
 | Python 3.12+ | `python` | `python3`, `python3-venv` |
+| Python env helper | `uv` optional | `python3-venv`; `uv` optional via mise |
 | AT-SPI GI bindings | `python-gobject`, `at-spi2-core` | `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core` |
 | MCP/Pydantic/HTTP | `python-mcp`, `python-pydantic`, `python-httpx` | private venv (no `python3-mcp`; pydantic 1.x, httpx 0.26) |
 | Window control | `hyprland` | `hyprland` from `ppa:cppiber/hyprland` |
