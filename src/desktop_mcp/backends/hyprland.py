@@ -73,6 +73,11 @@ def _matches(window: dict[str, Any], selector: str) -> bool:
     )
 
 
+def matches(window: dict[str, Any], selector: str) -> bool:
+    """Public window selector check (class, title, or address)."""
+    return _matches(window, selector)
+
+
 def match_window(selector: str) -> dict[str, Any]:
     windows = clients()
     for window in windows:

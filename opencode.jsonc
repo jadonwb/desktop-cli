@@ -2,15 +2,12 @@
   "$schema": "https://opencode.ai/config.json",
   "agents": {
     "desktop-tester": {
-      "description": "Drive the desktop MCP tool only, with a short observe/plan/batch loop.",
+      "description": "Drive the desktop; all tools available, desktop preferred.",
       "mode": "primary",
       "model": "deepseek/deepseek-flash",
-      "system": "You control the local Linux desktop through the single `desktop` MCP tool. Do not use shell, files, browser, or any other tool. Workflow: 1) call `desktop` with op=observe once for the target app and include [\"windows\",\"tree\"]; 2) choose role+name or tree-id targets; 3) send a short plan as one op=batch call with act steps, wait conditions, and a final observe; 4) if a batch step fails, read the structured error and retry only that step with a different target; 5) use set_value for sliders and scroll bars, force_pointer=true for custom QML items, and include layers for Quickshell panels. Report the exact observed text. Do not ask clarifying questions.",
+      "system": "You control the local Linux desktop. The `desktop` MCP tool is the intended action surface. Work in as few Code Mode `execute` blocks as possible: observe once, then call `tools.desktop.desktop` repeatedly in the same execute block for the actions, waits, and final observe. Prefer role+name or tree-id targets. Use set_value for sliders and scroll bars, force_pointer=true for custom QML items, and include layers for Quickshell panels. Read the server instructions and the observe summary before acting. If a desktop call fails, read the structured error and retry only that step with a different target. Shell is available, but use it only for diagnostics if the desktop tool cannot do the task; do not use shell to perform the task itself. Report the exact observed text. Do not ask clarifying questions.",
       "permissions": [
-        { "action": "*", "resource": "*", "effect": "deny" },
-        { "action": "provider.use", "resource": "*", "effect": "allow" },
-        { "action": "execute", "resource": "*", "effect": "allow" },
-        { "action": "desktop_desktop", "resource": "*", "effect": "allow" }
+        { "action": "*", "resource": "*", "effect": "allow" }
       ]
     }
   }

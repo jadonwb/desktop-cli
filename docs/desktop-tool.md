@@ -4,7 +4,7 @@ One MCP tool for everything on the desktop that is not the browser.
 
 ```text
 desktop(
-  op: "observe" | "act" | "wait" | "screenshot" | "find" | "batch",
+  op: "observe" | "act" | "wait" | "screenshot" | "find",
   app?: string,
   window?: string,
   include?: ("windows"|"layers"|"tree"|"text"|"screenshot")[],
@@ -27,7 +27,6 @@ desktop(
   timeout_ms?: integer,
   max_depth?: integer,
   max_nodes?: integer,
-  steps?: object[],
   args?: string[],
   region?: { x, y, width, height },
   duration_ms?: integer,
@@ -66,7 +65,14 @@ Result:
     "tree": [
       {"id":"0/0","role":"dialog","name":"Information","actions":["window.close","default.activate"],"states":["visible","showing","enabled"]},
       {"id":"0/0/0/0/1","role":"button","name":"OK","actions":["click"],"states":["visible","showing","enabled","focusable"]}
-    ]
+    ],
+    "summary": {
+      "app": "zenity",
+      "window": {"class":"zenity","title":"Information"},
+      "dialogs": ["Information"],
+      "focused": {"id":"0/0/0/0/1","role":"button","name":"OK"},
+      "actions": [{"id":"0/0/0/0/1","role":"button","name":"OK","actions":["click"],"states":["focusable"]}]
+    }
   },
   "meta": {"elapsed_ms": 12}
 }
@@ -74,6 +80,10 @@ Result:
 
 Tree IDs are stable for the lifetime of the observed tree. Use them in `act`;
 the server re-resolves them against the current tree and rejects stale IDs.
+
+`summary` is the fast path: it lists the app, active window, dialog titles,
+focused control, and up to 40 actionable controls with their ids and actions.
+Read it before scanning the full tree.
 
 ### `act`
 
@@ -194,34 +204,18 @@ Jev is never exposed as a separate tool. It is a resolver inside `find` and the
 question; a box is used only when presence probability clears
 `DESKTOP_MCP_JEV_MIN_CONFIDENCE`.
 
-### `batch`
+### Code Mode chaining
 
-Run up to a short plan in one model round trip. Each step uses the same fields
-as a normal call and runs in order. The batch stops at the first failure and
-returns the completed steps with the failing step's structured error.
+There is no server-side batch op. In Code Mode, call the tool several times in
+one `execute` block; the model pays one round trip and gets the full sequence:
 
-```jsonc
-{"op":"batch","steps":[
-  {"op":"act","action":"click","target":{"role":"button","name":"Settings"}},
-  {"op":"act","action":"type","target":{"role":"text","name":"Workspace"},"text":"atlas"},
-  {"op":"act","action":"click","target":{"role":"button","name":"Save"}},
-  {"op":"wait","condition":{"kind":"tree","app":"ui_workbench.py","role":"label","value":"Settings saved: atlas"}},
-  {"op":"observe","app":"ui_workbench.py","include":["tree"],"max_nodes":60}
-]}
+```js
+const d = tools.desktop.desktop;
+await d({op:"act", app:"ui_workbench.py", action:"click", target:{role:"button", name:"Settings"}});
+await d({op:"act", app:"ui_workbench.py", action:"type", target:{role:"text", name:"Workspace"}, text:"atlas"});
+await d({op:"act", app:"ui_workbench.py", action:"click", target:{role:"button", name:"Save"}});
+return await d({op:"observe", app:"ui_workbench.py", include:["tree"], max_nodes:60});
 ```
-
-Result:
-
-```jsonc
-{"ok":true,"op":"batch","data":{"completed":5,"failed_at":null,"steps":[
-  {"index":0,"ok":true,"op":"act","action":"click","data":{...},"meta":{"elapsed_ms":8}},
-  ...
-]}}
-```
-
-Nested batches are rejected. Use one batch per screen or per decision point;
-send a fresh `observe` when the page changes in a way the model cannot predict.
-An `app` or `window` on the batch itself is inherited by steps that omit it.
 
 ## Targets
 
@@ -284,10 +278,11 @@ then pointer events or the shell's IPC (`qs ipc`, `omarchy-shell`).
 
 ## Model workflow
 
-1. `observe` once with `include: ["windows", "tree"]` for the target app.
+1. `observe` once with `include: ["windows", "tree"]` for the target app. Read
+   the `summary` for focused controls, dialogs, and actionable nodes.
 2. Choose semantic targets (`role`+`name` or tree `id`).
-3. Send one `batch` with the act steps, `wait` conditions for state changes, and
-   a final `observe`.
+3. In Code Mode, run the act steps, `wait` conditions, and final `observe` in
+   one `execute` block.
 4. If a step fails, retry only that step with a different target; do not repeat
    the whole plan.
 5. Use `set_value` for sliders/scroll bars, `force_pointer` for custom QML

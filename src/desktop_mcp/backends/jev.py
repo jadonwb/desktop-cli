@@ -11,6 +11,12 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +30,42 @@ def configured() -> bool:
     return bool(config.get("typesafe_api_key"))
 
 
+MAX_IMAGE_SIDE = 1568
+
+
+def _prepare_image(path: Path) -> Path:
+    """Downscale a capture to the API's 1568 px limit, outside the original."""
+    tool = shutil.which("magick") or shutil.which("convert")
+    if not tool:
+        return path
+    out_dir = Path(tempfile.gettempdir()) / "desktop-mcp"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"jev-{path.stem}-{os.getpid()}-{time.time_ns()}.png"
+    try:
+        result = subprocess.run(
+            [
+                tool,
+                str(path),
+                "-resize",
+                f"{MAX_IMAGE_SIDE}x{MAX_IMAGE_SIDE}>",
+                "-strip",
+                str(out),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return path
+    if result.returncode != 0 or not out.is_file():
+        return path
+    return out
+
+
 def _image_part(path: Path) -> tuple[str, str]:
+    path = _prepare_image(path)
     data = path.read_bytes()
     fmt = {".png": "png", ".jpg": "jpg", ".jpeg": "jpg"}.get(path.suffix.lower())
     if fmt is None:
@@ -73,6 +114,141 @@ def _post(payload: dict[str, Any], timeout: float) -> dict[str, Any]:
         return response.json()
     except ValueError as exc:
         raise ToolError("backend_error", "Jev returned invalid JSON") from exc
+
+
+def decide(
+    state: Any,
+    questions: dict[str, Any],
+    *,
+    image_path: str | None = None,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    """Send a mixed question batch and return the raw System One response.
+
+    This is the generic decision entry point used by the goal policy; `find`
+    stays the narrow visual resolver.
+    """
+    payload: dict[str, Any] = {
+        "model": str(config.get("typesafe_model")),
+        "state": state,
+        "questions": questions,
+    }
+    if image_path:
+        path = Path(image_path)
+        if not path.is_file():
+            raise ToolError("invalid_request", f"screenshot not found: {path}")
+        fmt, encoded = _image_part(path)
+        payload["assets"] = {
+            "screen": {"type": "image", "format": fmt, "data_base64": encoded}
+        }
+    return _post(payload, float(config.get("jev_timeout_s") if timeout is None else timeout))
+
+
+def _option_name(label: str, index: int, used: set[str]) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")[:56]
+    name = slug or f"control_{index}"
+    suffix = 2
+    while name in used:
+        name = f"{slug}_{suffix}"
+        suffix += 1
+    used.add(name)
+    return name
+
+
+def choose_action(
+    goal: str,
+    objective: str,
+    candidates: list[dict[str, str]],
+    *,
+    image_path: str | None = None,
+    min_confidence: float = 0.0,
+    context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Pick one control for the current objective.
+
+    `candidates` is a list of `{"key", "label"}`. Jev sees the goal, the
+    objective, and the controls; the caller executes the winning key. The
+    harness owns the action space, which is what makes a typed decision model
+    usable as the inner-loop policy.
+    """
+    if not candidates:
+        raise ToolError("invalid_request", "choose_action requires candidates")
+    if len(candidates) > 255:
+        raise ToolError(
+            "invalid_request",
+            f"Choice supports up to 255 options; got {len(candidates)}",
+        )
+
+    used: set[str] = set()
+    options: dict[str, str] = {}
+    lookup: dict[str, str] = {}
+    for index, item in enumerate(candidates):
+        option = _option_name(item["label"], index, used)
+        options[option] = item["label"]
+        lookup[option] = item["key"]
+
+    state: dict[str, Any] = {
+        "goal": goal,
+        "objective": objective,
+    }
+    if context:
+        if context.get("last_action"):
+            state["last_action"] = str(context["last_action"])
+        if context.get("last_changed") is not None:
+            state["last_action_changed"] = bool(context["last_changed"])
+    if image_path:
+        state["screen"] = "screen"
+
+    instructions = f"Which control completes this objective: {objective}?"
+    if context and context.get("last_changed") is False:
+        instructions += (
+            " The last action produced no visible change. Choose "
+            "'Wait for the UI to update' only if you believe the UI is still settling."
+        )
+
+    questions = {
+        "next": {
+            "type": "choice",
+            "instructions": instructions,
+            "criteria": options,
+        },
+        "achieved": {
+            "type": "noul",
+            "instructions": f"The objective is already achieved: {objective}",
+        },
+    }
+
+    data = decide(state, questions, image_path=image_path)
+    answer = (data.get("answers") or {}).get("next") or {}
+    option = answer.get("choice")
+    if not option or option not in options:
+        raise ToolError(
+            "backend_error",
+            "Jev returned a choice outside the supplied criteria",
+            {"answer": answer, "keys": list(options)},
+        )
+    confidence = float(answer.get("confidence") or 0.0)
+    if confidence < min_confidence:
+        raise ToolError(
+            "low_confidence",
+            f"Jev choice confidence {confidence:.2f} is below {min_confidence:.2f}",
+            {
+                "choice": option,
+                "confidence": confidence,
+                "probabilities": answer.get("probabilities") or {},
+                "candidates": candidates,
+            },
+        )
+    return {
+        "key": lookup[option],
+        "option": option,
+        "label": options[option],
+        "confidence": confidence,
+        "probabilities": answer.get("probabilities") or {},
+        "achieved": float(((data.get("answers") or {}).get("achieved") or {}).get("noul") or 0.0),
+        "model": data.get("model"),
+        "usage": data.get("usage") or {},
+    }
 
 
 def find(

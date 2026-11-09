@@ -87,6 +87,8 @@ class Workbench:
         self.stack = Gtk.Stack()
         self.stack.set_hexpand(True)
         self.stack.set_vexpand(True)
+        self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.stack.set_transition_duration(0)
         self.stack.set_margin_top(16)
         self.stack.set_margin_bottom(16)
         self.stack.set_margin_end(16)
@@ -159,6 +161,22 @@ class Workbench:
         self.mode_button.connect("clicked", self.on_cycle_mode)
         page.append(self.mode_button)
 
+        self.mode_status = Gtk.Label(label=f"Mode status: {self.mode}")
+        self.mode_status.set_halign(Gtk.Align.START)
+        page.append(self.mode_status)
+
+        threshold_label = Gtk.Label(label="Threshold")
+        threshold_label.set_halign(Gtk.Align.START)
+        page.append(threshold_label)
+        self.threshold = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        self.threshold.update_property([Gtk.AccessibleProperty.LABEL], ["Threshold"])
+        self.threshold.set_size_request(380, -1)
+        self.threshold.connect("value-changed", self.on_threshold)
+        page.append(self.threshold)
+        self.threshold_value = Gtk.Label(label="Threshold: 0")
+        self.threshold_value.set_halign(Gtk.Align.START)
+        page.append(self.threshold_value)
+
         save = Gtk.Button(label="Save")
         save.connect("clicked", self.on_save)
         page.append(save)
@@ -225,16 +243,23 @@ class Workbench:
     def on_cycle_mode(self, _button) -> None:
         modes = ["Alpha", "Beta", "Gamma"]
         self.mode = modes[(modes.index(self.mode) + 1) % len(modes)]
-        self.mode_button.set_text(f"Mode: {self.mode}")
+        self.mode_button.set_label(f"Mode: {self.mode}")
+        self.mode_status.set_text(f"Mode status: {self.mode}")
         self.emit("mode", value=self.mode)
+
+    def on_threshold(self, scale) -> None:
+        value = float(scale.get_value())
+        self.threshold_value.set_text(f"Threshold: {value:.0f}")
+        self.emit("threshold", value=value)
 
     def on_save(self, _button) -> None:
         sync = bool(self.sync.get_active())
         workspace = self.workspace.get_text()
+        threshold = float(self.threshold.get_value())
         self.settings_status.set_text(
-            f"Settings saved: {workspace or '(empty)'} | sync={str(sync).lower()} | mode={self.mode}"
+            f"Settings saved: {workspace or '(empty)'} | sync={str(sync).lower()} | mode={self.mode} | threshold={threshold:.0f}"
         )
-        self.emit("save", workspace=workspace, sync=sync, mode=self.mode)
+        self.emit("save", workspace=workspace, sync=sync, mode=self.mode, threshold=threshold)
 
     def on_filter(self, entry) -> None:
         text = entry.get_text().lower()
@@ -288,7 +313,7 @@ def main() -> int:
     parser.add_argument("--title", default="desktop-mcp-workbench")
     args = parser.parse_args()
 
-    app = Gtk.Application(application_id=f"dev.desktop_mcp.workbench.{os.getpid()}")
+    app = Gtk.Application(application_id=f"dev.desktop_mcp.workbench.p{os.getpid()}")
     holder: dict[str, Workbench] = {}
 
     def activate(application: Gtk.Application) -> None:

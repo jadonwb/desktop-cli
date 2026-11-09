@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import time
 from typing import Any
 
@@ -101,6 +100,61 @@ def _box_center(window: dict[str, Any], box: dict[str, Any]) -> tuple[int, int]:
     return x, y
 
 
+ACTION_ROLES = {
+    "button",
+    "toggle button",
+    "check box",
+    "combo box",
+    "slider",
+    "text",
+    "entry",
+    "scroll bar",
+    "menu item",
+    "tab",
+    "link",
+    "spin button",
+}
+
+
+def _tree_summary(tree: list[dict[str, Any]], app: str, active: dict[str, Any] | None) -> dict[str, Any]:
+    actions: list[dict[str, Any]] = []
+    focused: dict[str, Any] | None = None
+    dialogs: list[str] = []
+
+    for node in tree:
+        states = set(node.get("states") or [])
+        if focused is None and "focused" in states:
+            focused = {"id": node["id"], "role": node["role"], "name": node["name"]}
+        if node["role"] in ("frame", "dialog") and node["name"]:
+            if node["name"] not in dialogs:
+                dialogs.append(node["name"])
+        if not node.get("actions") and node["role"] not in ACTION_ROLES:
+            continue
+        if not node.get("name") and node["role"] not in ("scroll bar",):
+            continue
+        actions.append(
+            {
+                "id": node["id"],
+                "role": node["role"],
+                "name": node["name"],
+                "actions": node.get("actions") or [],
+                "states": [
+                    state
+                    for state in ("focused", "checked", "selected", "editable", "sensitive")
+                    if state in states
+                ],
+            }
+        )
+
+    return {
+        "app": app,
+        "window": active,
+        "dialogs": dialogs,
+        "focused": focused,
+        "actions": actions[:40],
+    }
+
+
 def observe(args: dict[str, Any]) -> dict[str, Any]:
     include = set(args.get("include") or ["windows"])
     windows = hyprland.clients()
@@ -129,9 +183,10 @@ def observe(args: dict[str, Any]) -> dict[str, Any]:
             try:
                 data["tree"] = atspi.tree(
                     app,
-                    int(args.get("max_depth") or 6),
+                    int(args.get("max_depth") or 8),
                     int(args.get("max_nodes") or 200),
                 )
+                data["summary"] = _tree_summary(data["tree"], app, data["active"])
             except ToolError as exc:
                 data["tree"] = []
                 data["tree_error"] = exc.message
@@ -635,7 +690,7 @@ def find(args: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-_HANDLERS = {
+HANDLERS = {
     "observe": observe,
     "act": act,
     "wait": wait,
@@ -644,90 +699,22 @@ _HANDLERS = {
 }
 
 
-async def _batch(args: dict[str, Any]) -> dict[str, Any]:
-    steps = args.get("steps")
-    if not isinstance(steps, list) or not steps:
-        raise ToolError("invalid_request", "batch requires a non-empty steps array")
-
-    started = time.perf_counter()
-    results: list[dict[str, Any]] = []
-    failed_at: int | None = None
-
-    for index, step in enumerate(steps):
-        if not isinstance(step, dict):
-            raise ToolError("invalid_request", f"step {index} is not an object")
-        merged = dict(step)
-        for key in ("app", "window"):
-            if key not in merged and args.get(key):
-                merged[key] = args[key]
-        if merged.get("op") == "batch":
-            raise ToolError("invalid_request", "batch cannot contain another batch")
-        if merged.get("op") not in OPS:
-            results.append(
-                {
-                    "index": index,
-                    "ok": False,
-                    "op": merged.get("op"),
-                    "reason": "invalid_request",
-                    "message": f"unknown op {merged.get('op')!r}",
-                }
-            )
-            failed_at = index
-            break
-
-        try:
-            result = await dispatch(merged)
-        except ToolError as exc:
-            results.append(
-                {
-                    "index": index,
-                    "ok": False,
-                    "op": merged.get("op"),
-                    "action": merged.get("action"),
-                    "reason": exc.reason,
-                    "message": exc.message,
-                    **exc.data,
-                }
-            )
-            failed_at = index
-            break
-
-        results.append(
-            {
-                "index": index,
-                "ok": True,
-                "op": merged.get("op"),
-                "action": merged.get("action"),
-                "data": result.get("data"),
-                "meta": result.get("meta"),
-            }
-        )
-        # Let GTK/Qt process the action before the next step searches the tree.
-        if merged.get("op") == "act":
-            await asyncio.sleep(0.05)
-
-    elapsed = int((time.perf_counter() - started) * 1000)
-    return {
-        "ok": failed_at is None,
-        "op": "batch",
-        "data": {
-            "steps": results,
-            "completed": len(results),
-            "failed_at": failed_at,
-        },
-        "meta": {"elapsed_ms": elapsed},
-    }
-
-
 async def dispatch(args: dict[str, Any]) -> dict[str, Any]:
     op = args.get("op")
     if op not in OPS:
         raise ToolError("invalid_request", f"unknown op {op!r}", {"ops": list(OPS)})
-    if op == "batch":
-        return await _batch(args)
 
     started = time.perf_counter()
-    data = _HANDLERS[op](args)
+    if op == "plan":
+        from . import plan as plan_ir
+
+        data = plan_ir.run(
+            args.get("steps"),
+            base=args,
+            continue_on_error=bool(args.get("continue_on_error")),
+        )
+    else:
+        data = HANDLERS[op](args)
     elapsed = int((time.perf_counter() - started) * 1000)
     return {
         "ok": True,

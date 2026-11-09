@@ -1,6 +1,8 @@
 """The public schema for the one `desktop` MCP tool."""
 
-OPS = ("observe", "act", "wait", "screenshot", "find", "batch")
+OPS = ("observe", "act", "wait", "screenshot", "find", "plan")
+
+PLAN_OPS = ("act", "wait", "assert", "observe", "screenshot", "find")
 
 ACTIONS = (
     "click",
@@ -92,10 +94,34 @@ DESKTOP_SCHEMA = {
         "expression": {"type": "string", "description": "Vim expression for action=rpc, e.g. g:colors_name."},
         "condition": CONDITION_SCHEMA,
         "timeout_ms": {"type": "integer", "minimum": 0, "default": 5000},
+        "steps": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "op": {"type": "string", "enum": list(PLAN_OPS)},
+                    "action": {"type": "string", "enum": list(ACTIONS)},
+                    "target": TARGET_SCHEMA,
+                    "condition": CONDITION_SCHEMA,
+                    "text": {"type": "string"},
+                    "value": {"type": ["number", "string"]},
+                    "timeout_ms": {"type": "integer", "minimum": 0},
+                },
+                "required": ["op"],
+                "additionalProperties": True,
+                "description": "One plan step. Besides act/wait/observe/screenshot/find, a step may be op=assert with a condition.",
+            },
+            "description": "Ordered steps for op=plan. Validated once and executed locally in one call. Stops at the first failure unless continue_on_error is true.",
+        },
+        "continue_on_error": {
+            "type": "boolean",
+            "default": False,
+            "description": "For op=plan: keep running later steps after a failure and report every result.",
+        },
         "max_depth": {
             "type": "integer",
             "minimum": 1,
-            "default": 6,
+            "default": 8,
             "description": "Maximum AT-SPI tree depth for observe/find.",
         },
         "max_nodes": {
@@ -103,22 +129,6 @@ DESKTOP_SCHEMA = {
             "minimum": 1,
             "default": 200,
             "description": "Maximum visible AT-SPI nodes returned by observe.",
-        },
-        "steps": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "op": {
-                        "type": "string",
-                        "enum": [item for item in OPS if item != "batch"],
-                    }
-                },
-                "required": ["op"],
-                "description": "One step using the same fields as a normal call, with op != batch.",
-                "additionalProperties": True,
-            },
-            "description": "Sequential steps for op=batch. Stops at the first error.",
         },
         "args": {
             "type": "array",

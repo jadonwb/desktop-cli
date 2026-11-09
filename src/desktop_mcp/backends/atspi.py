@@ -124,14 +124,43 @@ def _states(node) -> list[str]:
         return []
 
 
+def _text_value(node, role: str) -> str | None:
+    """Current text for editable widgets, so asserts can verify typed values."""
+    if role not in ("text", "entry", "password text", "document text"):
+        return None
+    try:
+        count = node.get_character_count()
+        if count <= 0:
+            return ""
+        # The GI override maps Accessible.get_text() to one argument; call the
+        # Atspi.Text implementation explicitly to get (start, end) semantics.
+        return Atspi.Text.get_text(node, 0, count)
+    except Exception:
+        return None
+
+
 def _info(node, node_id: str) -> dict[str, Any]:
-    return {
+    if node is None:
+        return {"id": node_id, "role": "", "name": "", "actions": [], "states": []}
+    try:
+        role = node.get_role_name() or ""
+    except Exception:
+        role = ""
+    try:
+        name = node.get_name() or ""
+    except Exception:
+        name = ""
+    info = {
         "id": node_id,
-        "role": node.get_role_name() or "",
-        "name": node.get_name() or "",
+        "role": role,
+        "name": name,
         "actions": _actions(node),
         "states": _states(node),
     }
+    text = _text_value(node, role)
+    if text is not None:
+        info["text"] = text
+    return info
 
 
 def _bounds(node) -> tuple[list[int] | None, str | None]:
@@ -174,12 +203,14 @@ def _walk(
     node,
     prefix: str = "",
     depth: int = 0,
-    max_depth: int = 6,
+    max_depth: int = 8,
     limit: int = 4000,
     counter: list[int] | None = None,
     visible_only: bool = False,
 ) -> Iterator[tuple[Any, dict[str, Any]]]:
     if depth > max_depth or (counter is not None and counter[0] >= limit):
+        return
+    if node is None:
         return
     if counter is not None:
         counter[0] += 1
@@ -207,6 +238,8 @@ def _walk(
             child = node.get_child_at_index(i)
         except Exception:
             continue
+        if child is None:
+            continue
         child_prefix = f"{prefix}/{i}" if prefix else str(i)
         yield from _walk(
             child,
@@ -221,7 +254,7 @@ def _walk(
 
 def tree(
     app_name: str,
-    max_depth: int = 6,
+    max_depth: int = 8,
     limit: int = 4000,
     visible_only: bool = True,
 ) -> list[dict[str, Any]]:
@@ -278,7 +311,7 @@ def find(
     role: str | None = None,
     name: str | None = None,
     node_id: str | None = None,
-    max_depth: int = 6,
+    max_depth: int = 8,
     visible_only: bool = True,
 ) -> tuple[Any, dict[str, Any]]:
     app = _app(app_name)
@@ -440,6 +473,15 @@ def set_text(
             "node has no editable text interface; type with wtype instead",
             {"target": info},
         ) from exc
+
+    # Some toolkits expose EditableText but ignore set_text_contents unless the
+    # widget is focused. Verify, and let the caller fall back to real keys.
+    if _text_value(node, info.get("role", "")) != value:
+        raise ToolError(
+            "action_not_supported",
+            "editable text did not accept set_text_contents",
+            {"target": info, "text": _text_value(node, info.get("role", ""))},
+        )
     return {"target": info, "method": "atspi", "text": value}
 
 

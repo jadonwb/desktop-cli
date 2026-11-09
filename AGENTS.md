@@ -19,8 +19,9 @@
 
 - `desktop` is the only action surface. Do not add tools for individual
   backends or apps.
-- The intended loop is: one `observe`, then one `batch` containing the act,
-  wait, and final observe steps. Avoid one model round trip per click.
+- The intended loop is: one `observe`, then one Code Mode `execute` block
+  calling `desktop` several times for the act, wait, and final observe steps.
+  Avoid one model round trip per click.
 - Prefer `role` + `name` or a tree `id` over coordinates. Use `description`
   only when the tree has no match.
 - Use `set_value` for sliders and scroll bars. Use `wait` conditions instead of

@@ -19,15 +19,59 @@ from .ops import dispatch
 from .schema import DESKTOP_SCHEMA
 
 TOOL_DESCRIPTION = (
-    "Observe and control the local Hyprland desktop. Workflow: call op=observe "
-    "once for the current screen, then use op=batch to run a short plan of act, "
-    "wait, and observe steps in one round trip. Prefer semantic targets "
-    "(role+name or tree id) over coordinates. Use action=set_value for sliders "
-    "and scroll bars, op=wait instead of sleeping, and force_pointer=true for "
-    "custom QML items whose AT-SPI action does nothing. Screenshots are for "
-    "visual assertions, not navigation. The accessibility tree is visible-only "
-    "and capped at max_nodes."
+    "One tool for the local Hyprland desktop. Call op=observe first, then act "
+    "on semantic targets (role+name or tree id). Use action=set_value for "
+    "sliders and scroll bars, op=wait for state changes, and force_pointer=true "
+    "for custom QML items. Screenshots are for visual assertions, not "
+    "navigation. See the server instructions for the workflow and examples."
 )
+
+SERVER_INSTRUCTIONS = """
+You control a local Hyprland desktop through exactly one MCP tool, `desktop`.
+
+Workflow:
+1. Observe once for the target app: op="observe", app="<at-spi app name>",
+   include=["windows","tree"]. The tree is visible-only, capped at max_nodes
+   (default 200), and includes a `summary` with the active app, dialogs, focused
+   element, and actionable controls.
+2. Choose targets in this order: tree `id`, then `role` + `name`, then
+   `description`, then `x`/`y` coordinates.
+3. Act. In Code Mode, put the whole sequence in one `execute` block and call
+   `tools.desktop.desktop(...)` several times; do not spend a model round trip
+   per click.
+4. Observe again after a page change or when the result is not already in the
+   action response. Use op="wait" for state changes instead of sleeps.
+
+Example Code Mode plan:
+```js
+await tools.desktop.desktop({op:"act", app:"ui_workbench.py", action:"click",
+  target:{role:"button", name:"Settings"}});
+await tools.desktop.desktop({op:"act", app:"ui_workbench.py", action:"type",
+  target:{role:"text", name:"Workspace"}, text:"atlas"});
+await tools.desktop.desktop({op:"act", app:"ui_workbench.py", action:"click",
+  target:{role:"button", name:"Save"}});
+return await tools.desktop.desktop({op:"observe", app:"ui_workbench.py",
+  include:["tree"], max_nodes:60});
+```
+
+Targets and controls:
+- Prefer role+name or a tree id. Coordinates are a last resort.
+- Use action="set_value" for sliders, scroll bars, and spin buttons.
+- Use action="click" with force_pointer=true when a custom QML item exposes an
+  AT-SPI action that does not run the app's handler.
+- GTK popover menus may not expose their items as separate AT-SPI nodes. After
+  opening one, select with Down/Up and Return, or use pointer coordinates.
+- Use op="find" with a description only when the tree has no semantic match.
+- Hidden pages and invisible widgets are omitted. Navigate to a page first,
+  then observe it.
+- Quickshell panels have no AT-SPI children. Use observe include=["layers"]
+  for geometry, then pointer events or the shell's IPC.
+
+Errors are structured: read `reason`, `message`, and any `candidates`, then
+retry with a different target. Do not use shell commands to drive the UI; shell
+is for setup and diagnostics outside the task. Screenshots are for visual
+assertions, not navigation.
+"""
 
 
 async def list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
@@ -76,6 +120,7 @@ server = Server(
     "desktop",
     version="0.1.0",
     description="One tool for non-browser desktop control on Hyprland.",
+    instructions=SERVER_INSTRUCTIONS,
     on_list_tools=list_tools,
     on_call_tool=call_tool,
 )

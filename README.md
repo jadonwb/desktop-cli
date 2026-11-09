@@ -21,7 +21,6 @@ Working and verified end to end:
 - `wait` — window exists/focused/gone, AT-SPI target, terminal text, desktop idle
 - `screenshot` — visible window region or arbitrary region via `grim -g`
 - `find` — AT-SPI role/name/id, natural-language description, Jev fallback
-- `batch` — run a short observe/act/wait plan in one model round trip
 
 Known gaps:
 
@@ -168,9 +167,6 @@ the repository:
           "/home/jadon/c/desktop-mcp",
           "desktop-mcp"
         ],
-        "environment": {
-          "TYPESAFE_API_KEY": "tsf_..."
-        },
         "timeout": {
           "startup": 60000,
           "execution": 120000
@@ -221,7 +217,8 @@ chmod 600 ~/.config/desktop-mcp/config.json
 ```
 
 The key is never logged or returned by the tool. `config.redacted()` is the only
-safe way to display settings.
+safe way to display settings. How the key is retrieved or exported is outside
+this server; set `TYPESAFE_API_KEY` in the environment that launches it.
 
 ## Session environment
 
@@ -253,16 +250,17 @@ uv run python scripts/live_test.py       # core: AT-SPI, pointer, keys, RPC
 uv run python scripts/advanced_test.py   # GTK fixture: typing, geometry, drags, values
 uv run python scripts/qml_test.py        # Qt Quick + Quickshell
 uv run python scripts/terminal_test.py   # tmux, WezTerm, btop TUI
-uv run python scripts/workbench_test.py  # multi-page fixture + one batch call
+uv run python scripts/workbench_test.py  # multi-page fixture, sequential calls
 uv run python scripts/model_test.py      # restricted agent drives the workbench
 ```
 
 `model_test.py` is the model-in-the-loop check. It uses the project-local
-`desktop-tester` agent from `opencode.jsonc`, which is permission-restricted to
-`execute` and `desktop_desktop`; no shell, file, browser, or other MCP tool can
-run. The agent gets one rich goal over the multi-page `ui_workbench.py` fixture
-and must observe once, plan a batch, navigate pages, save settings, filter logs,
-and close a dialog.
+`desktop-tester` agent from `opencode.jsonc`. All tools are available; the agent
+is instructed to prefer `desktop` and to use shell only for diagnostics. The
+test verifies the model actually chose the desktop tool. The agent gets one rich
+goal over the multi-page `ui_workbench.py` fixture and must observe once, plan
+inside one Code Mode block, navigate pages, save settings, filter logs, and
+close a dialog.
 
 Optional test dependencies: `zenity`, `qml6` (Qt declarative), `quickshell`, and
 `btop`. The core server does not need them.
@@ -323,10 +321,10 @@ through `desktop`.
 the server exposes exactly one tool. There is no second AT-SPI, pointer,
 terminal, or Qt tool.
 
-`batch` is the latency lever: the model should spend one round trip on
-`observe`, then one on a batch of actions, waits, and a final observe. The
-model-in-the-loop test asserts that the restricted agent uses `batch` and stays
-within a small number of desktop calls. See
+Code Mode is the latency lever: the model should spend one round trip on
+`observe`, then use one `execute` block that calls `tools.desktop.desktop`
+several times for the actions, waits, and final observe. The model test measures
+whether the agent chooses that path. See
 [docs/model-playbook.md](docs/model-playbook.md) for the exact loop and an
 example.
 
@@ -334,11 +332,11 @@ example.
 
 ```text
 desktop(
-  op: observe | act | wait | screenshot | find | batch,
+  op: observe | act | wait | screenshot | find,
   app?, window?, include?,
   action?, target?, to?, text?, key?, direction?, amount?, button?,
   value?, width?, height?, x?, y?, relative?, force_pointer?,
-  condition?, timeout_ms?, max_depth?, max_nodes?, steps?,
+  condition?, timeout_ms?, max_depth?, max_nodes?,
   args?, region?, duration_ms?, server?, expression?
 )
 ```
@@ -363,13 +361,16 @@ Quick examples:
 {"op":"screenshot","window":"org.wezfurlong.wezterm"}
 {"op":"find","app":"zenity","target":{"description":"the OK button"}}
 {"op":"act","action":"rpc","expression":"g:colors_name"}
-{"op":"batch","steps":[
-  {"op":"act","action":"click","target":{"role":"button","name":"Settings"}},
-  {"op":"act","action":"type","target":{"role":"text","name":"Workspace"},"text":"atlas"},
-  {"op":"act","action":"click","target":{"role":"button","name":"Save"}},
-  {"op":"wait","condition":{"kind":"tree","app":"ui_workbench.py","role":"label","value":"Settings saved: atlas"}},
-  {"op":"observe","app":"ui_workbench.py","include":["tree"],"max_nodes":60}
-]}
+```
+
+In Code Mode, chain the calls inside one `execute` block:
+
+```js
+const d = tools.desktop.desktop;
+await d({op:"act", app:"ui_workbench.py", action:"click", target:{role:"button", name:"Settings"}});
+await d({op:"act", app:"ui_workbench.py", action:"type", target:{role:"text", name:"Workspace"}, text:"atlas"});
+await d({op:"act", app:"ui_workbench.py", action:"click", target:{role:"button", name:"Save"}});
+return await d({op:"observe", app:"ui_workbench.py", include:["tree"], max_nodes:60});
 ```
 
 ## Screenshots
@@ -490,8 +491,6 @@ Credentials are already portable: the MCP `environment` block or
   fallbacks.
 - `observe` is cheap: `hyprctl` is milliseconds; AT-SPI is local D-Bus. Trees
   are visible-only and capped at `max_nodes`.
-- `batch` runs a short plan in one call, so the model pays for decisions rather
-  than one round trip per click.
 - Screenshots are for visual assertions and missing widgets, not navigation.
 - Jev is called only by `find`/the description path of `act`, never exposed as a
   second tool. Every Box question is paired with a Noul presence question.
@@ -522,7 +521,7 @@ scripts/
   advanced_test.py   GTK fixture: typing, geometry, drags, values
   qml_test.py        Qt Quick and Quickshell checks
   terminal_test.py   tmux / WezTerm / btop checks
-  workbench_test.py  multi-page fixture + one batch call
+  workbench_test.py  multi-page fixture, sequential calls
   model_test.py      restricted agent drives the multi-page workbench
   ui_fixture.py      single-page GTK4 test fixture
   ui_workbench.py    multi-page GTK4 fixture: pages, form, filter, dialog
