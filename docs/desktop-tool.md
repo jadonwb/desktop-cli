@@ -4,7 +4,7 @@ One MCP tool for everything on the desktop that is not the browser.
 
 ```text
 desktop(
-  op: "observe" | "act" | "wait" | "screenshot" | "find",
+  op: "observe" | "act" | "wait" | "screenshot" | "find" | "plan" | "goal",
   app?: string,
   window?: string,
   include?: ("windows"|"layers"|"tree"|"text"|"screenshot")[],
@@ -31,7 +31,20 @@ desktop(
   region?: { x, y, width, height },
   duration_ms?: integer,
   server?: string,
-  expression?: string
+  expression?: string,
+  steps?: PlanStep[],
+  continue_on_error?: boolean,
+  goal?: string,
+  objectives?: Objective[],
+  bindings?: { [control: string]: string | number | boolean },
+  chooser?: "jev" | "heuristic" | "auto",
+  image?: boolean,
+  min_confidence?: number,
+  max_actions?: integer,
+  verify_ms?: integer,
+  wait_ms?: integer,
+  max_waits?: integer,
+  allow_destructive?: boolean
 )
 ```
 
@@ -199,10 +212,121 @@ Result:
 the target's `bounds`. `bounds_space` is `window` for GTK/Qt and `screen` only
 when a toolkit reports true screen coordinates.
 
-Jev is never exposed as a separate tool. It is a resolver inside `find` and the
-`description` path of `act`. Every Box question is paired with a Noul presence
-question; a box is used only when presence probability clears
-`DESKTOP_MCP_JEV_MIN_CONFIDENCE`.
+Jev is never exposed as a separate tool. It is the typed decider inside
+`op=goal` and a resolver inside `find` and the `description` path of `act`.
+Every Box question is paired with a Noul presence question; a box is used only
+when presence probability clears `DESKTOP_MCP_JEV_MIN_CONFIDENCE`. Images are
+downscaled to 1568 px per side at the Jev boundary; the stored capture is left
+untouched.
+
+### `plan`
+
+A plan is an ordered list of steps executed locally in one call, with no model
+in the loop. It is the right surface for a known sequence, a replay, or a test.
+Steps reuse the normal fields plus `assert`; the whole plan is validated before
+the first action runs.
+
+```jsonc
+{
+  "op": "plan",
+  "app": "ui_workbench.py",
+  "steps": [
+    {"op": "act", "action": "click", "target": {"role": "button", "name": "Settings"}},
+    {"op": "assert", "condition": {"kind": "tree", "role": "text", "value": "Workspace"}},
+    {"op": "act", "action": "type", "target": {"role": "text", "name": "Workspace"}, "text": "atlas"},
+    {"op": "act", "action": "click", "target": {"role": "button", "name": "Save"}},
+    {"op": "assert", "condition": {"kind": "tree", "role": "label", "value": "Settings saved: atlas"}}
+  ]
+}
+```
+
+`assert` polls the same predicate kinds as `goal` (`tree`, `window`, `value`,
+`text`) and returns as soon as the condition holds. It stops at the first
+failure unless `continue_on_error: true`. The result includes `steps`,
+`completed`, `failed_at`, `step_p50_ms`, and `step_max_ms`.
+
+### `goal`
+
+The normal agent-facing call. The caller plans once; the server runs
+observe → offer visible controls → Jev chooses → execute → verify locally. Jev
+answers a typed `Choice` over the controls that exist right now. It never calls
+a tool and there is no model call between two actions.
+
+```jsonc
+{
+  "op": "goal",
+  "app": "ui_workbench.py",
+  "goal": "Configure the workbench, then filter the logs",
+  "bindings": {"Workspace": "atlas", "Threshold": 75},
+  "objectives": [
+    {"instruction": "Open the Settings page",
+     "success": {"kind": "tree", "role": "text", "value": "Workspace"},
+     "keywords": ["settings"]},
+    {"instruction": "Set the Workspace to atlas",
+     "success": {"kind": "value", "role": "text", "name": "Workspace", "text_equals": "atlas"}},
+    {"instruction": "Save the settings",
+     "success": {"kind": "tree", "role": "label", "value": "Settings saved: atlas"}}
+  ]
+}
+```
+
+#### Objective
+
+| field | meaning |
+| --- | --- |
+| `instruction` | one observable state change, phrased as an action |
+| `success` | deterministic predicate checked against live state |
+| `keywords` | words that help the decider (`["settings", "logs"]`) |
+| `max_steps` | action cap for this objective, default 8 |
+
+Include navigation as its own objective. Do not ask the decider to open a
+dialog from a page that does not contain its trigger. Use `bindings` for values
+keyed by control name; the policy offers typed and slider controls only when a
+binding matches.
+
+#### Success predicates
+
+| kind | fields | examples |
+| --- | --- | --- |
+| `tree` | `role`, `name`/`value`, `state=present|gone`, `checked`, `count` | page marker, label text, toggle state |
+| `window` | `class`, `title`, or `app`; `state=exists|gone|focused` | dialog opened or closed |
+| `value` | selector plus `equals`, `min`, `max`, or `text_equals` | slider at 75, entry at `atlas` |
+| `text` | `value` (contains) | terminal output |
+
+Make the predicate page-specific. A shared sidebar label such as `Overview`
+matches on every page; a button that exists only on the target page does not.
+An ambiguous predicate is the usual cause of duplicate actions.
+
+#### Execution parameters
+
+| field | default | meaning |
+| --- | --- | --- |
+| `chooser` | `jev` | `jev`, `heuristic` (offline), or `auto` |
+| `image` | `false` | send a window screenshot with each Jev choice |
+| `min_confidence` | `0` | reject a Jev choice below this confidence |
+| `max_actions` | `80` | action budget for the whole goal |
+| `verify_ms` | `1200` | upper bound for one objective check; returns as soon as it holds |
+| `wait_ms` | `200` | settle interval when the decider chooses Wait |
+| `max_waits` | `4` | maximum Wait choices per objective |
+| `allow_destructive` | `false` | permit delete/send/pay/archive-style controls |
+
+A control whose name matches a destructive verb is labelled `[destructive]` and
+is not executed by default. The goal stops with `confirmation_required`, the
+offending control, and the objective; ask the user, then rerun with
+`allow_destructive: true` if they approve. This is a gate, not a classifier:
+rare false positives cost one confirmation, and a false negative could destroy
+data or send a message.
+
+`Wait` is offered only after an action produced no visible tree or window
+change, and the decider sees `last_action` / `last_action_changed`. It is a
+settle interval, not a success timeout. `verify_ms` is an upper bound: the
+verifier polls the real predicate and returns at the first match.
+
+A goal call returns `ok: false` with `failed` when a predicate never holds. The
+per-objective `actions` trace records `control`, `kind`, `confidence`,
+`choose_ms`, `act_ms`, `verify_ms`, and `ok`; read it before repairing the spec.
+If `objectives` is omitted, the tool returns `needs_objectives` with a live
+summary of the page so the planner can write the predicates.
 
 ### Code Mode chaining
 
@@ -243,6 +367,10 @@ does not expose the target. Use `x`/`y` only as a last resort.
 {"ok":false,"reason":"window_fullscreen","message":"window is fullscreen; leave fullscreen before resizing"}
 {"ok":false,"reason":"timeout","message":"no window matched class 'zenity' within 5000 ms"}
 {"ok":false,"reason":"low_confidence","message":"Jev presence confidence 0.41 is below threshold 0.55","box":{...}}
+{"ok":false,"reason":"needs_objectives","message":"op=goal requires objectives ...","observation":{...}}
+{"ok":false,"reason":"confirmation_required","message":"Click \"Delete\" [destructive] is destructive; ask the user ...","objective":"..."}
+{"ok":false,"reason":"objective_stalled","message":"objective not achieved in 8 actions","objective":"...","actions":[...]}
+{"ok":false,"reason":"action_budget","message":"exceeded 80 actions","objective":"..."}
 ```
 
 Errors are structured so the caller can retry with different targets rather
@@ -280,16 +408,20 @@ then pointer events or the shell's IPC (`qs ipc`, `omarchy-shell`).
 
 1. `observe` once with `include: ["windows", "tree"]` for the target app. Read
    the `summary` for focused controls, dialogs, and actionable nodes.
-2. Choose semantic targets (`role`+`name` or tree `id`).
-3. In Code Mode, run the act steps, `wait` conditions, and final `observe` in
-   one `execute` block.
-4. If a step fails, retry only that step with a different target; do not repeat
-   the whole plan.
-5. Use `set_value` for sliders/scroll bars, `force_pointer` for custom QML
+2. Decompose the task into verified objectives. Include navigation as its own
+   objective, and make each success predicate page-specific.
+3. Call `op=goal` once. The server offers the live controls to Jev, executes the
+   chosen action, and checks the predicate. Do not hand-write clicks for a task
+   the goal runner can verify.
+4. Use `op=plan` when the exact sequence is known or when replaying a test.
+5. Use the primitives (`observe`, `act`, `wait`, `find`, `screenshot`) only to
+   repair a failed goal, probe an unknown page, or write its predicates.
+6. Use `set_value` for sliders/scroll bars, `force_pointer` for custom QML
    items, and `layers` for Quickshell panels.
 
 Hidden pages and invisible widgets are excluded from `observe`, so navigate to a
-page before reading its controls.
+page before reading its controls. A goal failure is data: read `failed` and the
+action trace, then fix the predicate or add the missing navigation objective.
 
 ## Non-goals
 
@@ -318,6 +450,30 @@ Send `TypeSafe-Danger-Zone-Images: true`. Pair every Box with a Noul: Box always
 returns a box, even when the target is absent. Use confidence thresholds and
 return `low_confidence` rather than clicking a bad box.
 
-Credentials come from `TYPESAFE_API_KEY` in the process environment, then
-`~/.config/desktop-mcp/config.json`, then the legacy
-`~/.config/desktop-mcp/env`. The key is never logged or returned.
+## Credentials
+
+The tool has no built-in keyring or vault integration. A key can come from any
+of these, in order:
+
+1. `TYPESAFE_API_KEY` in the process environment.
+2. `typesafe_api_key` in `~/.config/desktop-mcp/config.json` (mode 0600).
+3. `TYPESAFE_API_KEY` in the legacy `~/.config/desktop-mcp/env`.
+4. `TYPESAFE_API_KEY_COMMAND` (or `typesafe_api_key_command` as a JSON argv
+   list). The command runs without a shell and only stdout is used.
+
+```jsonc
+// config.json
+{"typesafe_api_key_command": ["secret-tool", "lookup", "service", "my-service", "key", "my-account"]}
+```
+
+```jsonc
+// MCP client environment
+{"TYPESAFE_API_KEY_COMMAND": "op read op://vault/item/field"}
+```
+
+Examples for other providers: `pass show typesafe`, `bw get password typesafe`,
+or a small script. The command's stderr is discarded, so a failing provider
+cannot leak a token through an error message. A missing key is reported as
+`backend_unavailable` by `chooser=jev`; the primitives and `op=plan` still work.
+`desktop-mcp-doctor` reports whether a key is configured and from which generic
+source, never the value.

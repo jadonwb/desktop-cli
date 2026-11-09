@@ -13,6 +13,14 @@ from .schema import OPS
 ensure_session_env()
 
 
+def _flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
 def _target(args: dict[str, Any]) -> dict[str, Any]:
     target = args.get("target") or {}
     if not isinstance(target, dict):
@@ -397,7 +405,7 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
             info = found["target"]
             return _click_info(_require_app(args, target), args, target, info)
 
-        if args.get("force_pointer"):
+        if _flag(args.get("force_pointer")):
             return _pointer_click_target(args, target)
 
         return _click_info(
@@ -699,6 +707,81 @@ HANDLERS = {
 }
 
 
+def _make_chooser(args: dict[str, Any]) -> Any:
+    from . import policy
+
+    name = str(args.get("chooser") or "jev")
+    if name == "auto":
+        name = "jev" if jev.configured() else "heuristic"
+    if name == "jev":
+        if not jev.configured():
+            raise ToolError(
+                "backend_unavailable",
+                "chooser='jev' needs a TypeSafe key; set TYPESAFE_API_KEY, "
+                "typesafe_api_key in config.json, or TYPESAFE_API_KEY_COMMAND "
+                "(run desktop-mcp-doctor)",
+            )
+        return policy.JevChooser(
+            use_image=_flag(args.get("image")),
+            min_confidence=float(args.get("min_confidence") or 0.0),
+        )
+    if name == "heuristic":
+        return policy.HeuristicChooser()
+    raise ToolError(
+        "invalid_request",
+        f"unknown chooser {name!r}",
+        {"choosers": ["jev", "heuristic", "auto"]},
+    )
+
+
+def _run_goal(args: dict[str, Any]) -> dict[str, Any]:
+    from . import policy
+
+    app = str(args.get("app") or "").strip()
+    if not app:
+        raise ToolError(
+            "invalid_request",
+            "op=goal requires app= (the AT-SPI application name from observe)",
+        )
+    if not args.get("objectives"):
+        snapshot = policy.screen_snapshot(
+            app, max_nodes=int(args.get("max_nodes") or policy.DEFAULT_MAX_NODES)
+        )
+        raise ToolError(
+            "needs_objectives",
+            "op=goal requires objectives with deterministic success predicates; "
+            "use the observation below to write them",
+            {"goal": args.get("goal"), "observation": snapshot},
+        )
+
+    app, goal, objectives, bindings = policy.validate_spec(args)
+    return policy.run_goal(
+        app,
+        goal,
+        objectives,
+        _make_chooser(args),
+        bindings=bindings,
+        max_actions=int(args.get("max_actions") or policy.DEFAULT_MAX_ACTIONS),
+        verify_ms=int(
+            args.get("verify_ms")
+            if args.get("verify_ms") is not None
+            else policy.DEFAULT_VERIFY_MS
+        ),
+        wait_ms=int(
+            args.get("wait_ms")
+            if args.get("wait_ms") is not None
+            else policy.DEFAULT_WAIT_MS
+        ),
+        max_waits=int(
+            args.get("max_waits")
+            if args.get("max_waits") is not None
+            else policy.DEFAULT_MAX_WAITS
+        ),
+        max_nodes=int(args.get("max_nodes") or policy.DEFAULT_MAX_NODES),
+        allow_destructive=_flag(args.get("allow_destructive")),
+    )
+
+
 async def dispatch(args: dict[str, Any]) -> dict[str, Any]:
     op = args.get("op")
     if op not in OPS:
@@ -711,13 +794,17 @@ async def dispatch(args: dict[str, Any]) -> dict[str, Any]:
         data = plan_ir.run(
             args.get("steps"),
             base=args,
-            continue_on_error=bool(args.get("continue_on_error")),
+            continue_on_error=_flag(args.get("continue_on_error")),
         )
+    elif op == "goal":
+        data = _run_goal(args)
     else:
         data = HANDLERS[op](args)
     elapsed = int((time.perf_counter() - started) * 1000)
     return {
-        "ok": True,
+        # A goal call succeeded only when every verified subgoal passed. A plan
+        # keeps its per-step `data.ok`, since the call itself completed.
+        "ok": bool(data.get("ok", True)) if op == "goal" else True,
         "op": op,
         "data": data,
         "meta": {"elapsed_ms": elapsed},

@@ -10,6 +10,7 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
+from . import __version__
 from .env import ensure_session_env
 
 ensure_session_env()
@@ -19,58 +20,87 @@ from .ops import dispatch
 from .schema import DESKTOP_SCHEMA
 
 TOOL_DESCRIPTION = (
-    "One tool for the local Hyprland desktop. Call op=observe first, then act "
-    "on semantic targets (role+name or tree id). Use action=set_value for "
-    "sliders and scroll bars, op=wait for state changes, and force_pointer=true "
-    "for custom QML items. Screenshots are for visual assertions, not "
-    "navigation. See the server instructions for the workflow and examples."
+    "One tool for the local Hyprland desktop. Observe first, then run a "
+    "verified goal (op=goal) or a known sequence (op=plan) locally. Jev is the "
+    "internal per-step decider; it never calls tools. Use observe/act/wait/find/"
+    "screenshot as primitives for repair or debugging. See the server "
+    "instructions for the goal spec and planning workflow."
 )
 
 SERVER_INSTRUCTIONS = """
 You control a local Hyprland desktop through exactly one MCP tool, `desktop`.
 
-Workflow:
-1. Observe once for the target app: op="observe", app="<at-spi app name>",
-   include=["windows","tree"]. The tree is visible-only, capped at max_nodes
-   (default 200), and includes a `summary` with the active app, dialogs, focused
-   element, and actionable controls.
-2. Choose targets in this order: tree `id`, then `role` + `name`, then
-   `description`, then `x`/`y` coordinates.
-3. Act. In Code Mode, put the whole sequence in one `execute` block and call
-   `tools.desktop.desktop(...)` several times; do not spend a model round trip
-   per click.
-4. Observe again after a page change or when the result is not already in the
-   action response. Use op="wait" for state changes instead of sleeps.
+The normal call is op="goal": you plan once, the server executes and verifies
+locally. Jev is the internal per-step decider; it answers Choice/Noul/Box and
+never calls a tool. There is no model call between two actions.
 
-Example Code Mode plan:
-```js
-await tools.desktop.desktop({op:"act", app:"ui_workbench.py", action:"click",
-  target:{role:"button", name:"Settings"}});
-await tools.desktop.desktop({op:"act", app:"ui_workbench.py", action:"type",
-  target:{role:"text", name:"Workspace"}, text:"atlas"});
-await tools.desktop.desktop({op:"act", app:"ui_workbench.py", action:"click",
-  target:{role:"button", name:"Save"}});
-return await tools.desktop.desktop({op:"observe", app:"ui_workbench.py",
-  include:["tree"], max_nodes:60});
+## Plan a goal
+
+1. Observe the app once: op="observe", app="<at-spi app name>",
+   include=["windows","tree"]. The visible-only tree and `summary` give the real
+   roles, names, values, and window titles.
+2. Write one objective per observable state change, in order. Include
+   navigation as its own objective.
+3. Give every objective a deterministic, page-specific success predicate. Use a
+   node that exists only on the target page, not a shared sidebar label.
+4. Put variable values in `bindings`, keyed by control name.
+5. Call op="goal" once. Inspect `data.objectives`, `data.failed`, and the
+   per-action trace; repair the spec if a predicate was ambiguous.
+
+```jsonc
+{
+  "op": "goal",
+  "app": "ui_workbench.py",
+  "goal": "Configure the workbench, then filter the logs",
+  "bindings": {"Workspace": "atlas", "Threshold": 75},
+  "objectives": [
+    {"instruction": "Open the Settings page",
+     "success": {"kind": "tree", "role": "text", "value": "Workspace"},
+     "keywords": ["settings"]},
+    {"instruction": "Set the Workspace to atlas",
+     "success": {"kind": "value", "role": "text", "name": "Workspace",
+                 "text_equals": "atlas"}},
+    {"instruction": "Save the settings",
+     "success": {"kind": "tree", "role": "label", "value": "Settings saved: atlas"}}
+  ]
+}
 ```
 
-Targets and controls:
-- Prefer role+name or a tree id. Coordinates are a last resort.
-- Use action="set_value" for sliders, scroll bars, and spin buttons.
-- Use action="click" with force_pointer=true when a custom QML item exposes an
-  AT-SPI action that does not run the app's handler.
-- GTK popover menus may not expose their items as separate AT-SPI nodes. After
-  opening one, select with Down/Up and Return, or use pointer coordinates.
-- Use op="find" with a description only when the tree has no semantic match.
-- Hidden pages and invisible widgets are omitted. Navigate to a page first,
-  then observe it.
-- Quickshell panels have no AT-SPI children. Use observe include=["layers"]
-  for geometry, then pointer events or the shell's IPC.
+Predicates (`success.kind`):
+- `tree`: role/name/value; `state=present|gone`; `checked=true|false`; `count`.
+- `window`: `class`, `title`, or `app`; `state=exists|gone|focused`.
+- `value`: slider/entry value; `equals`, `min`, `max`, or `text_equals`.
+- `text`: terminal text contains `value`.
 
-Errors are structured: read `reason`, `message`, and any `candidates`, then
-retry with a different target. Do not use shell commands to drive the UI; shell
-is for setup and diagnostics outside the task. Screenshots are for visual
-assertions, not navigation.
+op="goal" returns `ok=false` with `failed` when a predicate never holds. Read the
+trace before retrying; a duplicate action usually means an ambiguous predicate.
+
+## Deterministic sequences
+
+Use op="plan" when the exact sequence is known or replaying a fixed test. Steps
+run locally with no model calls and may include op="assert" with the same
+predicate shape. It stops at the first failure unless continue_on_error=true.
+
+## Primitives
+
+observe, act, wait, screenshot, and find remain available for repair, debugging,
+and probes. Prefer tree `id`, then `role` + `name`, then `description`, then
+`x`/`y`. Use action="set_value" for sliders and scroll bars, action="scroll" for
+lists (pass x/y inside the scrollable view when there is no better target), and
+force_pointer=true for custom QML items whose AT-SPI action does nothing.
+GTK popover menus may not expose items: open one, then Down/Up + Return.
+Quickshell panels have no AT-SPI children; use include=["layers"] and pointer
+events. Screenshots are for visual assertions, not navigation.
+
+## Rules
+
+- Verify outcomes with predicates, not with a model's confidence.
+- A click that returned ok is not proof the app handled it.
+- Do not infer a goal from a single observation; navigate, then observe the page
+  that contains the control.
+- Divert destructive actions (delete, send, pay, close-without-save) to the user.
+- Clean up windows and processes you launch.
+- Errors are structured: read `reason`, `message`, and any `candidates`.
 """
 
 
@@ -118,7 +148,7 @@ async def call_tool(_ctx: Any, params: types.CallToolRequestParams) -> types.Cal
 
 server = Server(
     "desktop",
-    version="0.1.0",
+    version=__version__,
     description="One tool for non-browser desktop control on Hyprland.",
     instructions=SERVER_INSTRUCTIONS,
     on_list_tools=list_tools,

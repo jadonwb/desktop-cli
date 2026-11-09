@@ -1,6 +1,6 @@
 """The public schema for the one `desktop` MCP tool."""
 
-OPS = ("observe", "act", "wait", "screenshot", "find", "plan")
+OPS = ("observe", "act", "wait", "screenshot", "find", "plan", "goal")
 
 PLAN_OPS = ("act", "wait", "assert", "observe", "screenshot", "find")
 
@@ -47,6 +47,47 @@ CONDITION_SCHEMA = {
         "value": {"type": "string"},
     },
     "required": ["kind"],
+    "additionalProperties": False,
+}
+
+SUCCESS_SCHEMA = {
+    "type": "object",
+    "description": (
+        "Deterministic success predicate, checked against live state. "
+        "Use tree/window/value/text; it must be page-specific."
+    ),
+    "properties": {
+        "kind": {"type": "string", "enum": ["tree", "window", "value", "text"]},
+        "role": {"type": "string", "description": "AT-SPI role, e.g. button, label, text."},
+        "name": {"type": "string", "description": "Accessible name or label."},
+        "value": {"type": "string", "description": "Tree name/value or terminal text to match."},
+        "label": {"type": "string"},
+        "state": {"type": "string", "enum": ["present", "exists", "gone", "focused"]},
+        "checked": {"type": "boolean", "description": "Required checked state for a tree node."},
+        "count": {"type": "integer", "minimum": 0},
+        "class": {"type": "string", "description": "Hyprland window class for kind=window."},
+        "title": {"type": "string", "description": "Hyprland window title for kind=window."},
+        "app": {"type": "string"},
+        "equals": {"type": "number"},
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+        "tolerance": {"type": "number"},
+        "text_equals": {"type": "string"},
+    },
+    "required": ["kind"],
+    "additionalProperties": False,
+}
+
+OBJECTIVE_SCHEMA = {
+    "type": "object",
+    "description": "One observable state change with a machine-checkable outcome.",
+    "properties": {
+        "instruction": {"type": "string"},
+        "success": SUCCESS_SCHEMA,
+        "keywords": {"type": "array", "items": {"type": "string"}},
+        "max_steps": {"type": "integer", "minimum": 1, "default": 8},
+    },
+    "required": ["instruction", "success"],
     "additionalProperties": False,
 }
 
@@ -117,6 +158,74 @@ DESKTOP_SCHEMA = {
             "type": "boolean",
             "default": False,
             "description": "For op=plan: keep running later steps after a failure and report every result.",
+        },
+        "goal": {
+            "type": "string",
+            "description": "For op=goal: the task in one sentence. Each objective carries its own verified outcome.",
+        },
+        "objectives": {
+            "type": "array",
+            "items": OBJECTIVE_SCHEMA,
+            "description": (
+                "For op=goal: ordered subgoals. Each needs an instruction and a "
+                "deterministic, page-specific success predicate. Include navigation "
+                "as its own objective."
+            ),
+        },
+        "bindings": {
+            "type": "object",
+            "description": "For op=goal: values keyed by control name, e.g. {\"Workspace\": \"atlas\"}.",
+            "additionalProperties": {"type": ["string", "number", "boolean"]},
+        },
+        "chooser": {
+            "type": "string",
+            "enum": ["jev", "heuristic", "auto"],
+            "default": "jev",
+            "description": "For op=goal: the inner-loop decider. Jev is the normal choice; heuristic is offline.",
+        },
+        "image": {
+            "type": "boolean",
+            "default": False,
+            "description": "For op=goal: send a window screenshot with each Jev choice (visual mode).",
+        },
+        "min_confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0,
+            "description": "For op=goal chooser=jev: reject a choice below this confidence.",
+        },
+        "max_actions": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 80,
+            "description": "For op=goal: action budget for the whole goal.",
+        },
+        "verify_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 1200,
+            "description": "For op=goal: upper bound for one objective check; returns as soon as the predicate holds.",
+        },
+        "wait_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 200,
+            "description": "For op=goal: settle interval when the decider chooses Wait after no visible change.",
+        },
+        "max_waits": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 4,
+            "description": "For op=goal: maximum Wait choices per objective.",
+        },
+        "allow_destructive": {
+            "type": "boolean",
+            "default": False,
+            "description": (
+                "For op=goal: allow delete/send/pay/archive-style controls. "
+                "The default fails with confirmation_required so the user can approve."
+            ),
         },
         "max_depth": {
             "type": "integer",

@@ -97,8 +97,20 @@ dialog from a page that does not contain the dialog's trigger.
 
 ## Migration
 
-1. Rewrite the skill against the tool’s current schema.
-2. Add the goal op and the predicate compiler to the tool.
-3. Replace the old per-click guidance with the goal/plan workflow.
-4. Keep the deterministic workbench test as the executor contract.
-5. Keep the Jev goal test as the decider contract.
+Status: implemented. The tool exposes `op="goal"` and `op="plan"`; the desktop
+skill now teaches goal decomposition, page-specific predicates, verification,
+and safety.
+
+1. Rewrite the skill against the tool’s current schema. **Done.**
+2. Add the goal op to the tool. **Done.**
+3. Replace the old per-click guidance with the goal/plan workflow. **Done.**
+4. Keep the deterministic workbench test as the executor contract. **Done.**
+5. Keep the Jev goal test as the decider contract. **Done.**
+
+### Who compiles the predicates
+
+The calling agent compiles the goal into objectives and predicates, guided by
+the skill. The tool validates the spec before acting and returns a live
+`needs_objectives` snapshot when the caller has not written them. This keeps the
+server free of a hidden planner model: one planner call in the agent, then local
+execution and deterministic verification.

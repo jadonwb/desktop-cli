@@ -14,6 +14,7 @@ target is resolved from the current screen at execution time.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -21,6 +22,21 @@ from typing import Any, Protocol
 from . import ops, plan
 from .backends import jev
 from .errors import ToolError
+
+DEFAULT_MAX_ACTIONS = 80
+DEFAULT_VERIFY_MS = 1200
+DEFAULT_WAIT_MS = 200
+DEFAULT_MAX_WAITS = 4
+DEFAULT_MAX_NODES = 300
+SUCCESS_KINDS = ("tree", "window", "value", "text")
+# A goal never performs these without an explicit opt-in. The pattern is
+# deliberately conservative: a false positive is a harmless confirmation, a
+# false negative can destroy data or send a message.
+DESTRUCTIVE = re.compile(
+    r"\b(delete|remove|erase|discard|destroy|reset|format|uninstall|send|"
+    r"submit|publish|pay|purchase|buy|transfer|archive)\b",
+    re.IGNORECASE,
+)
 
 CLICK_ROLES = {
     "button",
@@ -75,6 +91,7 @@ class Candidate:
     role: str
     name: str
     value: Any = None
+    destructive: bool = False
 
     def args(self) -> dict[str, Any]:
         target = {"id": self.target_id}
@@ -143,6 +160,9 @@ def build_candidates(
     def add(candidate: Candidate) -> None:
         if candidate.key in seen:
             return
+        if DESTRUCTIVE.search(candidate.name or candidate.label):
+            candidate.destructive = True
+            candidate.label += " [destructive]"
         seen.add(candidate.key)
         candidates.append(candidate)
 
@@ -377,25 +397,187 @@ class JevChooser:
         return result
 
 
-def _normalize(objectives: list[Any]) -> list[Objective]:
-    normalized = []
-    for item in objectives:
+def _validate_success(success: Any, index: int) -> dict[str, Any]:
+    """Reject a predicate the deterministic verifier cannot evaluate.
+
+    This runs before any action, so a typo in a role or an unsupported predicate
+    cannot half-drive the desktop. It does not require the predicate to be true
+    yet: most objectives only become true after navigation.
+    """
+    where = f"objective {index} success"
+    if not isinstance(success, dict):
+        raise ToolError("invalid_request", f"{where} must be an object")
+    kind = success.get("kind")
+    if kind not in SUCCESS_KINDS:
+        raise ToolError(
+            "invalid_request",
+            f"{where} has unsupported kind {kind!r}",
+            {"kinds": list(SUCCESS_KINDS)},
+        )
+
+    if kind == "tree":
+        if not any(str(success.get(key) or "").strip() for key in ("role", "name", "value")):
+            raise ToolError(
+                "invalid_request",
+                f"{where} (tree) needs role, name, or value",
+            )
+        if success.get("state") not in (None, "present", "exists", "gone"):
+            raise ToolError(
+                "invalid_request",
+                f"{where} (tree) has unsupported state {success.get('state')!r}",
+            )
+        if success.get("checked") is not None and not isinstance(success["checked"], bool):
+            raise ToolError("invalid_request", f"{where} (tree) checked must be a boolean")
+
+    elif kind == "window":
+        if not any(
+            str(success.get(key) or "").strip()
+            for key in ("class", "title", "app", "value")
+        ):
+            raise ToolError(
+                "invalid_request",
+                f"{where} (window) needs class, title, app, or value",
+            )
+        if success.get("state") not in (None, "exists", "gone", "focused"):
+            raise ToolError(
+                "invalid_request",
+                f"{where} (window) has unsupported state {success.get('state')!r}",
+            )
+
+    elif kind == "value":
+        if not any(
+            str(success.get(key) or "").strip()
+            for key in ("role", "name", "value", "label")
+        ):
+            raise ToolError(
+                "invalid_request",
+                f"{where} (value) needs role, name, value, or label",
+            )
+        if not any(key in success for key in ("equals", "min", "max", "text_equals")):
+            raise ToolError(
+                "invalid_request",
+                f"{where} (value) needs equals, min, max, or text_equals",
+            )
+
+    elif kind == "text":
+        if not str(success.get("value") or "").strip():
+            raise ToolError("invalid_request", f"{where} (text) needs value")
+
+    return dict(success)
+
+
+def normalize_objectives(objectives: Any) -> list[Objective]:
+    """Validate and normalize the goal spec's objective list."""
+    if not isinstance(objectives, list) or not objectives:
+        raise ToolError(
+            "invalid_request",
+            "op=goal requires a non-empty objectives array",
+            {
+                "shape": {
+                    "instruction": "Open the Settings page",
+                    "success": {"kind": "tree", "role": "text", "value": "Workspace"},
+                }
+            },
+        )
+
+    normalized: list[Objective] = []
+    for index, item in enumerate(objectives):
         if isinstance(item, Objective):
             normalized.append(item)
             continue
-        if not isinstance(item, dict) or not item.get("success"):
-            raise ToolError("invalid_request", "each objective needs instruction and success")
+        if not isinstance(item, dict):
+            raise ToolError("invalid_request", f"objective {index} must be an object")
+        instruction = str(item.get("instruction") or "").strip()
+        if not instruction:
+            raise ToolError("invalid_request", f"objective {index} needs instruction")
+        success = _validate_success(item.get("success"), index)
+        try:
+            max_steps = int(item.get("max_steps") or 8)
+        except (TypeError, ValueError) as exc:
+            raise ToolError(
+                "invalid_request",
+                f"objective {index} max_steps must be an integer",
+            ) from exc
+        if max_steps < 1:
+            raise ToolError("invalid_request", f"objective {index} max_steps must be >= 1")
         normalized.append(
             Objective(
-                instruction=str(item.get("instruction") or ""),
-                success=item["success"],
+                instruction=instruction,
+                success=success,
                 keywords=[str(value) for value in item.get("keywords") or []],
-                max_steps=int(item.get("max_steps") or 8),
+                max_steps=max_steps,
             )
         )
-    if not normalized:
-        raise ToolError("invalid_request", "run_goal requires at least one objective")
     return normalized
+
+
+def validate_spec(args: dict[str, Any]) -> tuple[str, str, list[Objective], dict[str, Any]]:
+    """Validate a goal request before touching the desktop."""
+    app = str(args.get("app") or "").strip()
+    if not app:
+        raise ToolError(
+            "invalid_request",
+            "op=goal requires app= (the AT-SPI application name from observe)",
+        )
+    goal = str(args.get("goal") or "").strip()
+    if not goal:
+        raise ToolError("invalid_request", "op=goal requires goal=")
+
+    objectives = normalize_objectives(args.get("objectives"))
+
+    bindings = args.get("bindings") or {}
+    if not isinstance(bindings, dict):
+        raise ToolError("invalid_request", "bindings must be an object")
+    for key, value in bindings.items():
+        if isinstance(value, (dict, list)):
+            raise ToolError(
+                "invalid_request",
+                f"binding {key!r} must be a string, number, or boolean",
+            )
+
+    for name, minimum in (
+        ("max_actions", 1),
+        ("verify_ms", 0),
+        ("wait_ms", 0),
+        ("max_waits", 0),
+        ("max_nodes", 1),
+    ):
+        if args.get(name) is None:
+            continue
+        try:
+            value = int(args[name])
+        except (TypeError, ValueError) as exc:
+            raise ToolError(
+                "invalid_request", f"{name} must be an integer"
+            ) from exc
+        if value < minimum:
+            raise ToolError("invalid_request", f"{name} must be >= {minimum}")
+
+    return app, goal, objectives, bindings
+
+
+def screen_snapshot(app: str, *, max_nodes: int = DEFAULT_MAX_NODES) -> dict[str, Any]:
+    """Return the live controls a planner needs to write success predicates."""
+    observation = ops.observe(
+        {"app": app, "include": ["tree", "windows"], "max_nodes": max_nodes}
+    )
+    tree = observation.get("tree") or []
+    if observation.get("tree_error"):
+        raise ToolError(
+            "observe_failed",
+            observation["tree_error"],
+            {"app": app, "apps": observation.get("apps") or []},
+        )
+    return {
+        "app": app,
+        "active": observation.get("active"),
+        "summary": observation.get("summary"),
+        "roles": sorted({str(node.get("role")) for node in tree if node.get("role")}),
+        "window_titles": [
+            {"title": window.get("title"), "class": window.get("class")}
+            for window in observation.get("windows") or []
+        ],
+    }
 
 
 def run_goal(
@@ -405,12 +587,15 @@ def run_goal(
     chooser: Chooser,
     *,
     bindings: dict[str, Any] | None = None,
-    max_actions: int = 80,
-    verify_ms: int = 1200,
-    max_nodes: int = 300,
+    max_actions: int = DEFAULT_MAX_ACTIONS,
+    verify_ms: int = DEFAULT_VERIFY_MS,
+    wait_ms: int = DEFAULT_WAIT_MS,
+    max_waits: int = DEFAULT_MAX_WAITS,
+    max_nodes: int = DEFAULT_MAX_NODES,
+    allow_destructive: bool = False,
 ) -> dict[str, Any]:
     """Run a goal as a sequence of verified subgoals."""
-    objectives = _normalize(objectives)
+    objectives = normalize_objectives(objectives)
     started = time.perf_counter()
     results: list[dict[str, Any]] = []
     action_total = 0
@@ -418,13 +603,16 @@ def run_goal(
     failed: dict[str, Any] | None = None
 
     for objective in objectives:
-        if _succeeds(app, objective.success, 200):
+        # One shot: if the objective already holds, skip it. Do not spend a
+        # verification timeout before every objective that still needs work.
+        if _succeeds(app, objective.success, 0):
             results.append(
                 {
                     "instruction": objective.instruction,
                     "ok": True,
                     "already": True,
                     "actions": [],
+                    "waits": 0,
                 }
             )
             continue
@@ -465,7 +653,7 @@ def run_goal(
             candidates = [
                 candidate
                 for candidate in build_candidates(
-                    tree, bindings, include_wait=no_change and waits < 4
+                    tree, bindings, include_wait=no_change and waits < max_waits
                 )
                 if candidate.key not in blocked
             ]
@@ -528,8 +716,35 @@ def run_goal(
                     {"choice": choice, "offered": [item.key for item in candidates]},
                 )
 
+            if candidate.destructive and not allow_destructive:
+                message = (
+                    f"{candidate.label} is destructive; ask the user for "
+                    "confirmation, then rerun with allow_destructive=true"
+                )
+                actions.append(
+                    {
+                        "control": candidate.label,
+                        "kind": candidate.kind,
+                        "confidence": choice.get("confidence"),
+                        "choose_ms": choose_ms,
+                        "act_ms": 0,
+                        "verify_ms": 0,
+                        "ok": False,
+                        "objective_done": False,
+                        "reason": "confirmation_required",
+                        "message": message,
+                        "image": image_path,
+                    }
+                )
+                failed = {
+                    "reason": "confirmation_required",
+                    "message": message,
+                    "objective": objective.instruction,
+                    "control": candidate.label,
+                }
+                break
+
             if candidate.kind == "wait":
-                wait_ms = 200
                 before_tree = _signature(tree)
                 before_windows = _window_signature(observation.get("windows") or [])
                 time.sleep(wait_ms / 1000)
@@ -633,6 +848,7 @@ def run_goal(
                 "ok": done,
                 "already": False,
                 "actions": actions,
+                "waits": waits,
             }
         )
         if failed is not None:
@@ -651,4 +867,11 @@ def run_goal(
         "elapsed_ms": elapsed_ms,
         "action_p50_ms": timings[len(timings) // 2] if timings else 0,
         "action_max_ms": timings[-1] if timings else 0,
+        "limits": {
+            "max_actions": max_actions,
+            "verify_ms": verify_ms,
+            "wait_ms": wait_ms,
+            "max_waits": max_waits,
+            "allow_destructive": allow_destructive,
+        },
     }

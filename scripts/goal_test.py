@@ -16,6 +16,7 @@ Run: uv run python scripts/goal_test.py
 from __future__ import annotations
 
 import argparse
+import asyncio
 import atexit
 import json
 import os
@@ -26,7 +27,10 @@ import sys
 import time
 from pathlib import Path
 
-from desktop_mcp import config, policy
+from mcp.client.session import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+
+from desktop_mcp import config
 
 ROOT = Path(__file__).resolve().parents[1]
 TITLE = f"desktop-mcp-goal-{os.getpid()}"
@@ -225,6 +229,47 @@ OBJECTIVES = [
 BINDINGS = {"Workspace": "atlas", "Threshold": 75, "Filter": "error"}
 
 
+GOAL = (
+    "Configure the workbench: workspace atlas, sync enabled, mode Beta, "
+    "threshold 75, saved. Then scroll the log list, filter for error, and "
+    "open and close the Details dialog."
+)
+
+
+async def run_goal_via_tool(args) -> dict:
+    """Call the public desktop op=goal through the real MCP server."""
+    # stdio_client inherits only a small allowlist, so pass the test's
+    # environment explicitly. A real MCP client passes its `environment` block.
+    params = StdioServerParameters(
+        command="uv",
+        args=["run", "desktop-mcp"],
+        cwd=str(ROOT),
+        env=dict(os.environ),
+    )
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            names = [tool.name for tool in tools.tools]
+            if names != ["desktop"]:
+                raise AssertionError(f"expected one desktop tool, got {names}")
+            response = await session.call_tool(
+                "desktop",
+                {
+                    "op": "goal",
+                    "app": APP,
+                    "goal": GOAL,
+                    "objectives": OBJECTIVES,
+                    "bindings": BINDINGS,
+                    "chooser": args.chooser,
+                    "image": args.image,
+                    "max_actions": args.max_actions,
+                },
+            )
+            payload = json.loads(response.content[0].text if response.content else "{}")
+            return payload
+
+
 def print_trace(result: dict) -> None:
     for objective in result["objectives"]:
         state = "already" if objective.get("already") else ("done" if objective["ok"] else "FAILED")
@@ -241,7 +286,7 @@ def print_trace(result: dict) -> None:
             print(line, flush=True)
 
 
-def main() -> int:
+async def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--chooser", choices=["auto", "jev", "heuristic"], default="auto")
     parser.add_argument("--image", action="store_true", help="send a window screenshot with each choice")
@@ -258,12 +303,9 @@ def main() -> int:
         print("  FAIL  jev chooser needs TYPESAFE_API_KEY", flush=True)
         return 1
 
-    chooser: policy.Chooser
     if args.chooser == "jev":
-        chooser = policy.JevChooser(use_image=args.image)
         detail = "Jev picks each control from the live accessibility tree"
     else:
-        chooser = policy.HeuristicChooser()
         detail = "offline chooser; harness-loop validation only"
 
     announce(
@@ -291,29 +333,22 @@ def main() -> int:
             return 1
         check("fixture opens", True, TITLE)
 
-        goal = (
-            "Configure the workbench: workspace atlas, sync enabled, mode Beta, "
-            "threshold 75, saved. Then scroll the log list, filter for error, and "
-            "open and close the Details dialog."
-        )
-        result = policy.run_goal(
-            APP,
-            goal,
-            OBJECTIVES,
-            chooser,
-            bindings=BINDINGS,
-            max_actions=args.max_actions,
-        )
+        payload = await run_goal_via_tool(args)
+        result = payload.get("data")
+        if not isinstance(result, dict) or "objectives" not in result:
+            check("goal call", False, json.dumps(payload)[:1200])
+            return 1
         print_trace(result)
 
         check(
             "goal completes",
-            bool(result["ok"]),
-            f"{len(result['objectives'])} subgoals, {result['actions']} actions, "
-            f"{result['elapsed_ms']} ms, chooser={result['chooser']} ({detail})",
+            payload.get("ok") is True and bool(result.get("ok")),
+            f"{len(result.get('objectives', []))} subgoals, "
+            f"{result.get('actions')} actions, {result.get('elapsed_ms')} ms, "
+            f"chooser={result.get('chooser')} ({detail})",
         )
-        if not result["ok"]:
-            print(f"  [goal] failed: {result['failed']}", flush=True)
+        if not payload.get("ok"):
+            print(f"  [goal] failed: {payload.get('failed') or result.get('failed')}", flush=True)
         check(
             "latency budget",
             result["action_p50_ms"] < 1000,
@@ -356,4 +391,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(asyncio.run(main()))

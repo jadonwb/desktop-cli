@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import ops
+from . import __version__, ops
 from .backends import atspi, hyprland, terminals
 from .errors import ToolError
 
@@ -397,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="desktop-plan",
         description="Validate and run deterministic desktop plans locally.",
     )
+    parser.add_argument("--version", action="version", version=f"desktop-plan {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (
         ("validate", "check a plan without touching the desktop"),

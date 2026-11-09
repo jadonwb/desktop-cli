@@ -11,6 +11,21 @@ def test_one_flat_tool_schema():
     assert "condition" in DESKTOP_SCHEMA["properties"]
     for key in ("width", "height", "value", "force_pointer", "region"):
         assert key in DESKTOP_SCHEMA["properties"]
+    for key in (
+        "goal",
+        "objectives",
+        "bindings",
+        "chooser",
+        "image",
+        "min_confidence",
+        "max_actions",
+        "verify_ms",
+        "wait_ms",
+        "max_waits",
+        "allow_destructive",
+    ):
+        assert key in DESKTOP_SCHEMA["properties"]
+    assert "goal" in DESKTOP_SCHEMA["properties"]["op"]["enum"]
 
 
 def test_target_prefers_semantic_fields():

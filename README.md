@@ -14,6 +14,10 @@ control.
 
 Working and verified end to end:
 
+- `goal` — one call plans objectives, Jev picks each live control, the server
+  executes and verifies every outcome locally
+- `plan` — a validated, deterministic step list with `assert` predicates, run
+  locally with no model calls
 - `observe` — Hyprland windows, layer surfaces, active window, compact visible
   AT-SPI tree, terminal text, region screenshot
 - `act` — AT-SPI click/focus/text/value, pointer click/scroll/drag, keyboard
@@ -121,25 +125,32 @@ reliably delivered to Wayland clients.
 
 ## Install
 
-The venv must see the system Atspi bindings, so create it with
-`--system-site-packages`:
+```sh
+git clone <this repository> /path/to/desktop-mcp
+cd /path/to/desktop-mcp
+scripts/setup.sh
+```
+
+`scripts/setup.sh` installs the host packages, creates `.venv` with
+`--system-site-packages` (required for `gi`/Atspi), runs `uv sync`, enables the
+`ydotool` user unit, and runs the doctor. Use `--check` to inspect a machine
+without changing it. See [docs/packaging.md](docs/packaging.md) for the
+dependency matrix and the Arch packaging plan.
+
+Manual alternative:
 
 ```sh
-git clone <this repository> ~/c/desktop-mcp
-cd ~/c/desktop-mcp
-uv venv --system-site-packages
+uv venv --system-site-packages .venv
 uv sync --extra dev
 uv run pytest
+uv run desktop-mcp-doctor
 ```
 
 Check the environment before registering the server:
 
 ```sh
-uv run python -c 'from desktop_mcp.backends import atspi; print(atspi.available(), atspi.apps())'
+uv run desktop-mcp-doctor --json
 ```
-
-An empty app list is normal if no application currently exposes AT-SPI. `True`
-means the bindings loaded.
 
 Run the server directly:
 
@@ -151,8 +162,7 @@ It speaks MCP over stdio and prints nothing on success.
 
 ## Register with OpenCode
 
-Add one local MCP server. Credentials belong in the `environment` block, not in
-the repository:
+Add one local MCP server. Point `--directory` at your checkout:
 
 ```jsonc
 {
@@ -164,9 +174,13 @@ the repository:
           "uv",
           "run",
           "--directory",
-          "/home/jadon/c/desktop-mcp",
+          "/path/to/desktop-mcp",
           "desktop-mcp"
         ],
+        // Optional: your credential provider, kept outside the tool.
+        "environment": {
+          "TYPESAFE_API_KEY_COMMAND": "your-provider read typesafe"
+        },
         "timeout": {
           "startup": 60000,
           "execution": 120000
@@ -182,18 +196,25 @@ one tool, `desktop`.
 
 ## Configuration and credentials
 
-Settings resolve in this order, highest priority first:
+The tool has no built-in keyring, vault, or personal key configuration. A key
+can come from any of these, in order:
 
-1. Process environment — the MCP client's `environment` block.
-2. `$XDG_CONFIG_HOME/desktop-mcp/config.json` (normally
+1. `TYPESAFE_API_KEY` in the process environment — the MCP client's
+   `environment` block is the normal place.
+2. `typesafe_api_key` in `$XDG_CONFIG_HOME/desktop-mcp/config.json` (normally
    `~/.config/desktop-mcp/config.json`).
-3. `~/.config/desktop-mcp/env` (legacy `KEY=value` file).
+3. `TYPESAFE_API_KEY` in `~/.config/desktop-mcp/env` (legacy `KEY=value` file).
+4. `TYPESAFE_API_KEY_COMMAND` (or `typesafe_api_key_command` as a JSON argv
+   list). The command runs without a shell, only stdout is used, and stderr is
+   discarded.
 
 Environment variables:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `TYPESAFE_API_KEY` | empty | Jev/TypeSafe API key. Without it, `find` reports `backend_unavailable` after the AT-SPI path fails. |
+| `TYPESAFE_API_KEY` | empty | Jev/TypeSafe API key. Without it, `chooser=jev` reports `backend_unavailable`. |
+| `TYPESAFE_API_KEY_COMMAND` | empty | Credential provider argv, parsed like a shell word list. |
+| `TYPESAFE_API_KEY_COMMAND_TIMEOUT_S` | `5` | Provider timeout. |
 | `TYPESAFE_BASE_URL` | `https://api.typesafe.ai` | API base URL. |
 | `TYPESAFE_MODEL` | `jev-1.14.0` | Jev model name. |
 | `DESKTOP_MCP_JEV_MIN_CONFIDENCE` | `0.55` | Presence probability required before using a Jev box. |
@@ -203,7 +224,7 @@ Config file equivalent:
 
 ```json
 {
-  "typesafe_api_key": "tsf_...",
+  "typesafe_api_key_command": ["your-provider", "read", "typesafe"],
   "typesafe_model": "jev-1.14.0",
   "jev_min_confidence": 0.6,
   "text_lines": 120
@@ -216,9 +237,13 @@ chmod 700 ~/.config/desktop-mcp
 chmod 600 ~/.config/desktop-mcp/config.json
 ```
 
+Provider examples: `["secret-tool", "lookup", "service", "my-service", "key",
+"my-account"]`, `["op", "read", "op://vault/item/field"]`, or `["pass", "show",
+"typesafe"]`. Keep the provider in the MCP client environment or your own
+config; do not put a real key or personal secret reference in this repository.
 The key is never logged or returned by the tool. `config.redacted()` is the only
-safe way to display settings. How the key is retrieved or exported is outside
-this server; set `TYPESAFE_API_KEY` in the environment that launches it.
+safe way to display settings, and `desktop-mcp-doctor` reports only the generic
+source.
 
 ## Session environment
 
@@ -241,6 +266,7 @@ Static checks:
 
 ```sh
 uv run pytest
+uv run desktop-mcp-doctor
 ```
 
 Live checks (open and close test windows; each sends a desktop notification first):
@@ -250,7 +276,9 @@ uv run python scripts/live_test.py       # core: AT-SPI, pointer, keys, RPC
 uv run python scripts/advanced_test.py   # GTK fixture: typing, geometry, drags, values
 uv run python scripts/qml_test.py        # Qt Quick + Quickshell
 uv run python scripts/terminal_test.py   # tmux, WezTerm, btop TUI
-uv run python scripts/workbench_test.py  # multi-page fixture, sequential calls
+uv run python scripts/workbench_test.py  # deterministic plan contract
+uv run python scripts/goal_test.py --chooser heuristic  # offline goal loop
+uv run python scripts/goal_test.py --chooser jev        # real Jev goal loop
 uv run python scripts/model_test.py      # restricted agent drives the workbench
 ```
 

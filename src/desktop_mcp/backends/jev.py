@@ -79,8 +79,9 @@ def _post(payload: dict[str, Any], timeout: float) -> dict[str, Any]:
     if not key:
         raise ToolError(
             "backend_unavailable",
-            "Jev is not configured; set TYPESAFE_API_KEY in the MCP environment "
-            "or in ~/.config/desktop-mcp/config.json",
+            "Jev is not configured; set TYPESAFE_API_KEY, put typesafe_api_key "
+            "in ~/.config/desktop-mcp/config.json, or set "
+            "TYPESAFE_API_KEY_COMMAND (run desktop-mcp-doctor)",
         )
 
     base = str(config.get("typesafe_base_url")).rstrip("/")
@@ -261,8 +262,9 @@ def find(
     if not configured():
         raise ToolError(
             "backend_unavailable",
-            "Jev is not configured; set TYPESAFE_API_KEY in the MCP environment "
-            "or in ~/.config/desktop-mcp/config.json",
+            "Jev is not configured; set TYPESAFE_API_KEY, put typesafe_api_key "
+            "in ~/.config/desktop-mcp/config.json, or set "
+            "TYPESAFE_API_KEY_COMMAND (run desktop-mcp-doctor)",
         )
     if not image_path:
         raise ToolError(
