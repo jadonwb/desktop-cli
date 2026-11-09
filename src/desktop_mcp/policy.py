@@ -38,6 +38,8 @@ SURFACES = (
     "launch",
     "focus",
     "close",
+    "resize",
+    "move",
 )
 # A goal never performs these without an explicit opt-in. The pattern is
 # deliberately conservative: a false positive is a harmless confirmation, a
@@ -96,6 +98,7 @@ class Objective:
     window: str | None = None
     launch: dict[str, Any] | None = None
     visual: dict[str, Any] | None = None
+    geometry: dict[str, Any] | None = None
 
 
 @dataclass
@@ -260,6 +263,28 @@ class Candidate:
                     "window": str(data.get("window") or app),
                 }
             )
+        if self.kind in ("resize", "move"):
+            data = self.value or {}
+            selector = str(data.get("window") or app)
+            if self.kind == "resize":
+                return ops.act(
+                    {
+                        "action": "resize",
+                        "window": selector,
+                        "width": int(data["width"]),
+                        "height": int(data["height"]),
+                        "relative": bool(data.get("relative")),
+                    }
+                )
+            return ops.act(
+                {
+                    "action": "move",
+                    "window": selector,
+                    "x": int(data["x"]),
+                    "y": int(data["y"]),
+                    "relative": bool(data.get("relative")),
+                }
+            )
         return ops.act({"app": app, **self.args()})
 
     def args(self) -> dict[str, Any]:
@@ -326,6 +351,7 @@ def build_candidates(
     window: str | None = None,
     launch: dict[str, Any] | None = None,
     visual: dict[str, Any] | None = None,
+    geometry: dict[str, Any] | None = None,
 ) -> list[Candidate]:
     """Turn a visible AT-SPI tree into the only actions the decider may pick."""
     bindings = bindings or {}
@@ -393,6 +419,24 @@ def build_candidates(
                     value=value,
                 )
             )
+    if surface in ("resize", "move") and geometry:
+        selector = window or ""
+        if surface == "resize":
+            label = f"Resize \"{selector}\" to {geometry['width']}x{geometry['height']}"
+        else:
+            label = f"Move \"{selector}\" to {geometry['x']},{geometry['y']}"
+        add(
+            Candidate(
+                key=f"{surface}|{selector}|{geometry}",
+                label=label,
+                kind=surface,
+                target_id="",
+                role="",
+                name=selector,
+                value={**geometry, "window": window},
+            )
+        )
+
     if surface == "visual" and visual:
         action = str(visual.get("action") or "click")
         target = visual.get("target") or {}
@@ -577,6 +621,172 @@ def _succeeds(app: str, condition: dict[str, Any], timeout_ms: int) -> bool:
         if exc.reason in ("assert_failed", "assert_pending", "timeout"):
             return False
         raise
+
+
+def _selector_from(result: Any) -> dict[str, Any] | None:
+    """Prefer a stable role/name target over a resolved point."""
+    if not isinstance(result, dict):
+        return None
+    for candidate in (result.get("target"), (result.get("find") or {}).get("target")):
+        if isinstance(candidate, dict) and candidate.get("role") and candidate.get("name"):
+            return {"role": candidate["role"], "name": candidate["name"]}
+    point = result.get("point")
+    if isinstance(point, (list, tuple)) and len(point) >= 2:
+        return {"x": int(point[0]), "y": int(point[1])}
+    return None
+
+
+def _replay_steps(candidate: Candidate, result: Any) -> list[dict[str, Any]]:
+    """Turn a successfully executed candidate into plan steps.
+
+    A plan is a replay, not a re-plan: AT-SPI actions keep role/name targets,
+    keyboard and lifecycle actions keep their explicit fields, and visual
+    actions keep their resolved points where a description would require Jev
+    again. The caller can replay it with the desktop-plan CLI or op=plan.
+    """
+    if candidate.kind == "keys":
+        data = candidate.value or {}
+        steps: list[dict[str, Any]] = []
+        if data.get("text"):
+            step: dict[str, Any] = {
+                "op": "act",
+                "action": "type",
+                "text": str(data["text"]),
+            }
+            if data.get("window"):
+                step["window"] = str(data["window"])
+            steps.append(step)
+        for key in data.get("keys") or []:
+            step = {"op": "act", "action": "key", "key": str(key)}
+            if data.get("window"):
+                step["window"] = str(data["window"])
+            steps.append(step)
+        return steps
+
+    if candidate.kind == "launch":
+        data = candidate.value or {}
+        return [
+            {
+                "op": "act",
+                "action": "launch",
+                "app": str(data.get("app") or ""),
+                "args": [str(value) for value in data.get("args") or []],
+            }
+        ]
+
+    if candidate.kind in ("close", "focus"):
+        data = candidate.value or {}
+        return [
+            {
+                "op": "act",
+                "action": candidate.kind,
+                "window": str(data.get("window") or candidate.name),
+            }
+        ]
+
+    if candidate.kind == "visual":
+        data = candidate.value or {}
+        action = str(data.get("action") or "click")
+        if action == "click_sequence":
+            points = [
+                step
+                for step in (result or {}).get("steps", [])
+                if step.get("x") is not None and step.get("y") is not None
+            ]
+            if points:
+                return [
+                    {
+                        "op": "act",
+                        "action": "click",
+                        "target": {"x": int(step["x"]), "y": int(step["y"])},
+                    }
+                    for step in points
+                ]
+            return [
+                {
+                    "op": "act",
+                    "action": "click",
+                    "target": {"description": str(target)},
+                }
+                for target in data.get("targets") or []
+            ]
+        if action == "click":
+            selector = _selector_from(result)
+            target = selector or data.get("target") or {}
+            return [{"op": "act", "action": "click", "target": target}]
+        if action == "type":
+            return [
+                {
+                    "op": "act",
+                    "action": "type",
+                    "target": data.get("target") or {},
+                    "text": str(data.get("text") or ""),
+                }
+            ]
+        if action == "drag":
+            source = (result or {}).get("from")
+            dest = (result or {}).get("to")
+            if source and dest:
+                return [
+                    {
+                        "op": "act",
+                        "action": "drag",
+                        "target": {"x": int(source[0]), "y": int(source[1])},
+                        "to": {"x": int(dest[0]), "y": int(dest[1])},
+                        "duration_ms": int(data.get("duration_ms") or 250),
+                    }
+                ]
+            return []
+        if action in ("scroll", "hover"):
+            selector = _selector_from(result) or data.get("target") or {}
+            step = {"op": "act", "action": action, "target": selector}
+            if action == "scroll":
+                step["direction"] = str(data.get("direction") or "down")
+                step["amount"] = int(data.get("amount") or 3)
+            return [step]
+        if action == "key":
+            step = {"op": "act", "action": "key", "key": str(data.get("key") or "")}
+            if data.get("window"):
+                step["window"] = str(data["window"])
+            return [step]
+        return []
+
+    if candidate.kind == "scroll":
+        data = candidate.value or {}
+        return [
+            {
+                "op": "act",
+                "action": "scroll",
+                "direction": str(data.get("direction") or "down"),
+                "amount": int(data.get("amount") or 3),
+                "target": {"x": int(data["x"]), "y": int(data["y"])},
+            }
+        ]
+
+    selector = _selector_from(result)
+    if selector is None:
+        return []
+    if candidate.kind == "click":
+        return [{"op": "act", "action": "click", "target": selector}]
+    if candidate.kind == "type":
+        return [
+            {
+                "op": "act",
+                "action": "type",
+                "target": selector,
+                "text": str(candidate.value),
+            }
+        ]
+    if candidate.kind == "set_value":
+        return [
+            {
+                "op": "act",
+                "action": "set_value",
+                "target": selector,
+                "value": float(candidate.value),
+            }
+        ]
+    return []
 
 
 def _tokens(text: str) -> list[str]:
@@ -839,6 +1049,26 @@ def normalize_objectives(objectives: Any) -> list[Objective]:
                 f"objective {index} launch must be a string or object",
             )
 
+        geometry = item.get("geometry")
+        if geometry is not None:
+            if not isinstance(geometry, dict):
+                raise ToolError(
+                    "invalid_request",
+                    f"objective {index} geometry must be an object",
+                )
+            geometry = dict(geometry)
+            for key in ("width", "height", "x", "y"):
+                if key not in geometry:
+                    continue
+                try:
+                    geometry[key] = int(geometry[key])
+                except (TypeError, ValueError) as exc:
+                    raise ToolError(
+                        "invalid_request",
+                        f"objective {index} geometry {key} must be an integer",
+                    ) from exc
+            geometry["relative"] = bool(geometry.get("relative", False))
+
         visual = item.get("visual")
         if visual is not None:
             if not isinstance(visual, dict):
@@ -927,6 +1157,22 @@ def normalize_objectives(objectives: Any) -> list[Objective]:
                 "invalid_request",
                 f"objective {index} surface={surface} needs window or launch",
             )
+        if surface == "resize" and (
+            not geometry
+            or "width" not in geometry
+            or "height" not in geometry
+        ):
+            raise ToolError(
+                "invalid_request",
+                f"objective {index} surface=resize needs geometry.width and height",
+            )
+        if surface == "move" and (
+            not geometry or "x" not in geometry or "y" not in geometry
+        ):
+            raise ToolError(
+                "invalid_request",
+                f"objective {index} surface=move needs geometry.x and y",
+            )
         if surface in ("keyboard", "terminal") and not (input_text or keys):
             raise ToolError(
                 "invalid_request",
@@ -950,6 +1196,7 @@ def normalize_objectives(objectives: Any) -> list[Objective]:
                 window=window,
                 launch=launch,
                 visual=visual,
+                geometry=geometry,
             )
         )
     return normalized
@@ -1037,6 +1284,7 @@ def run_goal(
     max_waits: int = DEFAULT_MAX_WAITS,
     max_nodes: int = DEFAULT_MAX_NODES,
     allow_destructive: bool = False,
+    return_plan: bool = False,
 ) -> dict[str, Any]:
     """Run a goal as a sequence of verified subgoals."""
     objectives = normalize_objectives(objectives)
@@ -1045,6 +1293,8 @@ def run_goal(
     action_total = 0
     action_ms: list[int] = []
     failed: dict[str, Any] | None = None
+    plan_steps: list[dict[str, Any]] = []
+    plan_warnings: list[str] = []
 
     for objective in objectives:
         # One shot: if the objective already holds, skip it. Do not spend a
@@ -1059,6 +1309,14 @@ def run_goal(
                     "waits": 0,
                 }
             )
+            if return_plan:
+                if objective.success.get("kind") in ("tree", "window", "value", "text"):
+                    plan_steps.append({"op": "assert", "condition": objective.success})
+                else:
+                    plan_warnings.append(
+                        f"{objective.instruction!r} uses a visual predicate; "
+                        "it is not replayable as a deterministic assert"
+                    )
             continue
 
         blocked: set[str] = set()
@@ -1088,7 +1346,16 @@ def run_goal(
                 # accessibility tree. Only an AT-SPI objective fails here.
                 non_atspi = (
                     objective.surface
-                    in ("keyboard", "terminal", "visual", "launch", "focus", "close")
+                    in (
+                        "keyboard",
+                        "terminal",
+                        "visual",
+                        "launch",
+                        "focus",
+                        "close",
+                        "resize",
+                        "move",
+                    )
                     or bool(objective.input or objective.keys)
                 )
                 if not non_atspi:
@@ -1114,6 +1381,7 @@ def run_goal(
                     window=objective.window,
                     launch=objective.launch,
                     visual=objective.visual,
+                    geometry=objective.geometry,
                 )
                 if candidate.key not in blocked
             ]
@@ -1287,6 +1555,8 @@ def run_goal(
             record["objective_done"] = done
             record["result"] = action_result
             actions.append(record)
+            if return_plan:
+                plan_steps.extend(_replay_steps(candidate, action_result))
 
             if done:
                 break
@@ -1315,12 +1585,25 @@ def run_goal(
                 "waits": waits,
             }
         )
+        if return_plan:
+            if done:
+                if objective.success.get("kind") in ("tree", "window", "value", "text"):
+                    plan_steps.append({"op": "assert", "condition": objective.success})
+                else:
+                    plan_warnings.append(
+                        f"{objective.instruction!r} uses a visual predicate; "
+                        "it is not replayable as a deterministic assert"
+                    )
+            elif failed is not None:
+                plan_warnings.append(
+                    f"{objective.instruction!r} did not complete; the plan is partial"
+                )
         if failed is not None:
             break
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     timings = sorted(action_ms)
-    return {
+    response: dict[str, Any] = {
         "ok": failed is None,
         "app": app,
         "goal": goal,
@@ -1339,3 +1622,12 @@ def run_goal(
             "allow_destructive": allow_destructive,
         },
     }
+    if return_plan:
+        response["plan"] = {
+            "app": app,
+            "goal": goal,
+            "steps": plan_steps,
+            "warnings": plan_warnings,
+            "complete": failed is None,
+        }
+    return response

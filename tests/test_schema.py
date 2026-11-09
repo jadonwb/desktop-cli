@@ -23,6 +23,7 @@ def test_one_flat_tool_schema():
         "wait_ms",
         "max_waits",
         "allow_destructive",
+        "return_plan",
     ):
         assert key in DESKTOP_SCHEMA["properties"]
     assert "goal" in DESKTOP_SCHEMA["properties"]["op"]["enum"]
@@ -30,9 +31,16 @@ def test_one_flat_tool_schema():
 
 def test_goal_objective_supports_keyboard_and_visual():
     objective = DESKTOP_SCHEMA["properties"]["objectives"]["items"]
-    assert {"surface", "input", "keys", "window", "launch", "visual"} <= set(
-        objective["properties"]
-    )
+    assert {
+        "surface",
+        "input",
+        "keys",
+        "window",
+        "launch",
+        "visual",
+        "geometry",
+    } <= set(objective["properties"])
+    assert {"resize", "move"} <= set(objective["properties"]["surface"]["enum"])
     assert "app" in objective["properties"]["launch"]["oneOf"][1]["required"]
     assert "click_sequence" in objective["properties"]["visual"]["properties"]["action"][
         "enum"

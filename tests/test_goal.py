@@ -296,6 +296,74 @@ def test_validate_launch_surface_accepts_a_string():
     assert objectives[0].launch == {"app": "omacalc", "args": []}
 
 
+def test_validate_resize_surface():
+    spec = {
+        **GOOD,
+        "objectives": [
+            {
+                "instruction": "Resize the fixture",
+                "surface": "resize",
+                "geometry": {"width": 700, "height": 600},
+                "window": "fixture",
+                "success": {
+                    "kind": "window",
+                    "title": "fixture",
+                    "width": 700,
+                    "height": 600,
+                },
+            }
+        ],
+    }
+    _, _, objectives, _ = policy.validate_spec(spec)
+    assert objectives[0].geometry == {
+        "width": 700,
+        "height": 600,
+        "relative": False,
+    }
+
+
+def test_build_candidates_offers_resize_and_move():
+    resize = policy.build_candidates(
+        [],
+        surface="resize",
+        window="fixture",
+        geometry={"width": 700, "height": 600},
+    )
+    assert [candidate.kind for candidate in resize] == ["resize"]
+    move = policy.build_candidates(
+        [],
+        surface="move",
+        window="fixture",
+        geometry={"x": 250, "y": 150},
+    )
+    assert [candidate.kind for candidate in move] == ["move"]
+
+
+def test_resize_candidate_executes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        policy.ops, "act", lambda args: calls.append(args) or {"method": "stub"}
+    )
+    policy.Candidate(
+        key="",
+        label="",
+        kind="resize",
+        target_id="",
+        role="",
+        name="fixture",
+        value={"width": 700, "height": 600, "window": "fixture"},
+    ).run("app")
+    assert calls == [
+        {
+            "action": "resize",
+            "window": "fixture",
+            "width": 700,
+            "height": 600,
+            "relative": False,
+        }
+    ]
+
+
 def test_build_candidates_offers_launch_and_close():
     launch = policy.build_candidates(
         [], surface="launch", launch={"app": "omacalc", "args": []}
@@ -584,6 +652,63 @@ def test_run_goal_keyboard_surface_types_and_presses_keys(monkeypatch):
     assert [call["action"] for call in calls] == ["type", "key"]
     assert calls[0]["window"] == "omacalc" and calls[0]["text"] == "389*414"
     assert calls[1]["key"] == "Return"
+
+
+def test_run_goal_returns_a_plan_only_when_requested(monkeypatch):
+    tree = [
+        {
+            "id": "1",
+            "role": "button",
+            "name": "Save",
+            "actions": ["click"],
+            "states": ["visible", "sensitive"],
+        }
+    ]
+    observation = {"tree": tree, "windows": [], "active": {}}
+    monkeypatch.setattr(policy.ops, "observe", lambda args: dict(observation))
+    calls = []
+
+    def act(args):
+        calls.append(args)
+        return {
+            "target": {"role": "button", "name": "Save"},
+            "method": "atspi",
+        }
+
+    monkeypatch.setattr(policy.ops, "act", act)
+    monkeypatch.setattr(
+        policy, "_succeeds", lambda app, success, timeout: bool(calls)
+    )
+    monkeypatch.setattr(
+        policy, "_changed", lambda *args, **kwargs: (dict(observation), True)
+    )
+    objective = {
+        "instruction": "Save the settings",
+        "success": {"kind": "tree", "role": "label", "value": "Saved"},
+    }
+
+    default = policy.run_goal(
+        "app", "save", [objective], StubChooser(["click|button|Save"])
+    )
+    assert "plan" not in default
+
+    calls.clear()
+    requested = policy.run_goal(
+        "app",
+        "save",
+        [objective],
+        StubChooser(["click|button|Save"]),
+        return_plan=True,
+    )
+    plan = requested["plan"]
+    assert plan["complete"] is True
+    assert plan["steps"][0] == {
+        "op": "act",
+        "action": "click",
+        "target": {"role": "button", "name": "Save"},
+    }
+    assert plan["steps"][-1] == {"op": "assert", "condition": objective["success"]}
+    assert policy.plan.validate(plan)
 
 
 def test_run_goal_offers_wait_only_after_no_change(monkeypatch):

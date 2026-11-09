@@ -813,6 +813,7 @@ def _run_goal(args: dict[str, Any]) -> dict[str, Any]:
         ),
         max_nodes=int(args.get("max_nodes") or policy.DEFAULT_MAX_NODES),
         allow_destructive=_flag(args.get("allow_destructive")),
+        return_plan=_flag(args.get("return_plan")),
     )
 
 

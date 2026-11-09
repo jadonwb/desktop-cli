@@ -74,6 +74,10 @@ SUCCESS_SCHEMA = {
         "max": {"type": "number"},
         "tolerance": {"type": "number"},
         "text_equals": {"type": "string"},
+        "width": {"type": "integer", "minimum": 0, "description": "Window width for kind=window."},
+        "height": {"type": "integer", "minimum": 0, "description": "Window height for kind=window."},
+        "x": {"type": "integer", "description": "Window x position for kind=window."},
+        "y": {"type": "integer", "description": "Window y position for kind=window."},
         "question": {
             "type": "string",
             "description": "For kind=visual: a yes/no question about the screenshot.",
@@ -87,6 +91,18 @@ SUCCESS_SCHEMA = {
         },
     },
     "required": ["kind"],
+    "additionalProperties": False,
+}
+
+GEOMETRY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1},
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "relative": {"type": "boolean", "default": False},
+    },
     "additionalProperties": False,
 }
 
@@ -144,6 +160,8 @@ OBJECTIVE_SCHEMA = {
                 "launch",
                 "focus",
                 "close",
+                "resize",
+                "move",
             ],
             "default": "auto",
             "description": "Where the action comes from; keyboard/terminal need input or keys.",
@@ -177,6 +195,7 @@ OBJECTIVE_SCHEMA = {
             "description": "Window class/title/address to focus for keyboard or terminal input.",
         },
         "visual": VISUAL_SCHEMA,
+        "geometry": GEOMETRY_SCHEMA,
     },
     "required": ["instruction", "success"],
     "additionalProperties": False,
@@ -316,6 +335,14 @@ DESKTOP_SCHEMA = {
             "description": (
                 "For op=goal: allow delete/send/pay/archive-style controls. "
                 "The default fails with confirmation_required so the user can approve."
+            ),
+        },
+        "return_plan": {
+            "type": "boolean",
+            "default": False,
+            "description": (
+                "For op=goal: include a replayable plan derived from the actions "
+                "that succeeded. Use it when the task should be repeated exactly."
             ),
         },
         "max_depth": {

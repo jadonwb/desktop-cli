@@ -249,6 +249,26 @@ def _match_window(step: dict[str, Any], condition: dict[str, Any]) -> dict[str, 
         return {"matched": True, "state": "focused", "window": current}
     if not matched:
         raise ToolError("assert_pending", f"no window matches {selector!r}")
+    window = matched[0]
+    tolerance = float(condition.get("tolerance", 2))
+    size = window.get("size") or []
+    at = window.get("at") or []
+    for key, actual, index in (
+        ("width", size, 0),
+        ("height", size, 1),
+        ("x", at, 0),
+        ("y", at, 1),
+    ):
+        expected = condition.get(key)
+        if expected is None:
+            continue
+        if len(actual) <= index or abs(float(actual[index]) - float(expected)) > tolerance:
+            raise ToolError(
+                "assert_pending",
+                f"window {key} is {actual[index] if len(actual) > index else 'unknown'}, "
+                f"expected {expected}",
+                {"window": window},
+            )
     wanted = condition.get("count")
     if wanted is not None and len(matched) != int(wanted):
         raise ToolError(

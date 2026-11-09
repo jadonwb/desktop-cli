@@ -151,6 +151,44 @@ def test_assert_text_defaults_to_the_step_app(monkeypatch):
     assert seen == ["58"]
 
 
+def test_assert_window_geometry(monkeypatch):
+    window = {
+        "class": "fixture",
+        "title": "Fixture",
+        "at": [250, 150],
+        "size": [700, 600],
+    }
+    monkeypatch.setattr(plan.hyprland, "clients", lambda: [window])
+    monkeypatch.setattr(plan.hyprland, "active", lambda: None)
+    result = plan.assert_condition(
+        {
+            "condition": {
+                "kind": "window",
+                "title": "Fixture",
+                "width": 700,
+                "height": 600,
+                "x": 250,
+                "y": 150,
+            },
+            "timeout_ms": 10,
+        }
+    )
+    assert result["matched"] is True
+
+    with pytest.raises(ToolError) as excinfo:
+        plan.assert_condition(
+            {
+                "condition": {
+                    "kind": "window",
+                    "title": "Fixture",
+                    "width": 800,
+                },
+                "timeout_ms": 10,
+            }
+        )
+    assert excinfo.value.reason == "assert_failed"
+
+
 def test_assert_timeout_is_structured(monkeypatch):
     monkeypatch.setattr(plan.atspi, "tree", lambda *args, **kwargs: [])
     with pytest.raises(ToolError) as excinfo:

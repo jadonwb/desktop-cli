@@ -279,12 +279,13 @@ a tool and there is no model call between two actions.
 | `success` | deterministic predicate checked against live state |
 | `keywords` | words that help the decider (`["settings", "logs"]`) |
 | `max_steps` | action cap for this objective, default 8 |
-| `surface` | `auto`, `atspi`, `keyboard`, `terminal`, `visual`, `launch`, `focus`, `close` |
+| `surface` | `auto`, `atspi`, `keyboard`, `terminal`, `visual`, `launch`, `focus`, `close`, `resize`, `move` |
 | `input` | text typed for `keyboard` or `terminal` |
 | `keys` | keys pressed after `input`, e.g. `["Return"]` |
 | `window` | window selector for keyboard/terminal/focus/close |
 | `launch` | app name or `{app, args}` for `surface:"launch"` |
 | `visual` | visual action object, described below |
+| `geometry` | `{width,height}` for `resize`; `{x,y}` for `move` |
 
 Include navigation as its own objective. Do not ask the decider to open a
 dialog from a page that does not contain its trigger. Use `bindings` for values
@@ -317,7 +318,7 @@ order. It is the path for a GUI keypad with no accessible children.
 | kind | fields | examples |
 | --- | --- | --- |
 | `tree` | `role`, `name`/`value`, `state=present|gone`, `checked`, `count` | page marker, label text, toggle state |
-| `window` | `class`, `title`, or `app`; `state=exists|gone|focused` | dialog opened or closed |
+| `window` | `class`, `title`, or `app`; `state=exists|gone|focused`; optional `width`, `height`, `x`, `y`, `tolerance` | dialog opened/closed, resize/move verification |
 | `value` | selector plus `equals`, `min`, `max`, or `text_equals` | slider at 75, entry at `atlas` |
 | `text` | `value` (contains) | terminal output |
 | `visual` | `question`, `min_probability` | no accessible state; Jev Noul on a screenshot |
@@ -338,6 +339,7 @@ An ambiguous predicate is the usual cause of duplicate actions.
 | `wait_ms` | `200` | settle interval when the decider chooses Wait |
 | `max_waits` | `4` | maximum Wait choices per objective |
 | `allow_destructive` | `false` | permit delete/send/pay/archive-style controls |
+| `return_plan` | `false` | include a replayable plan from the successful actions |
 
 A control whose name matches a destructive verb is labelled `[destructive]` and
 is not executed by default. The goal stops with `confirmation_required`, the
@@ -345,6 +347,13 @@ offending control, and the objective; ask the user, then rerun with
 `allow_destructive: true` if they approve. This is a gate, not a classifier:
 rare false positives cost one confirmation, and a false negative could destroy
 data or send a message.
+
+`return_plan` is opt-in because most goals are one-off. A request like “open
+Settings and turn off X” does not become a plan. Set it when the task is a
+reusable workflow, a regression test, or a replay after the goal discovered the
+sequence. The plan keeps role/name targets for AT-SPI actions, explicit fields
+for keyboard/lifecycle actions, and resolved points for visual actions; visual
+success predicates are reported as non-replayable warnings.
 
 `Wait` is offered only after an action produced no visible tree or window
 change, and the decider sees `last_action` / `last_action_changed`. It is a

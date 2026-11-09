@@ -82,12 +82,16 @@ For a non-AT-SPI objective set `surface`:
   `key`, or `click_sequence` with description targets.
 - `launch`: `launch` app or `{app,args}`; verify a window predicate.
 - `focus`/`close`: `window`; verify a window state.
+- `resize`: `window` + `geometry:{width,height}`; verify window width/height.
+- `move`: `window` + `geometry:{x,y}`; verify window x/y.
 
 A non-`auto` surface restricts the candidate set. Use `auto` only when the
 planner intentionally offers several surfaces.
 
 op="goal" returns `ok=false` with `failed` when a predicate never holds. Read the
 trace before retrying; a duplicate action usually means an ambiguous predicate.
+Set `return_plan: true` only for a repeatable workflow or a regression replay;
+a one-off request does not need a plan.
 
 ## Deterministic sequences
 
