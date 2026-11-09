@@ -98,8 +98,22 @@ Hyprland is a prerequisite on Ubuntu. This project assumes the existing
 `ppa:cppiber/hyprland` installation; it does not add the PPA for you.
 
 Ubuntu 24.04's `ydotool` is 0.1.8 and cannot do the pointer/scroll/drag calls
-this tool uses. Install the ydotool 1.0.4 backport from the desktop-mcp package
-repository. Ubuntu 26.04 ships 1.0.4 and needs no backport.
+this tool uses. The release includes
+`ydotool-backport/ydotool_1.0.4-3_amd64.deb`, and the installer installs it
+automatically on 24.04. It is the official Ubuntu 26.04 binary; its only
+dependencies are `libc6 (>= 2.34)` and `init-system-helpers (>= 1.52)`, which
+noble satisfies (2.39 and 1.66).
+
+To rebuild it against noble itself, without Docker:
+
+```sh
+sudo apt-get install -y build-essential cmake debhelper pkgconf scdoc dpkg-dev fakeroot
+cd packaging/ydotool-backport   # or ydotool-backport/ in the release
+./build.sh --native
+```
+
+`--docker` is available when Docker is accessible, but it is optional. Ubuntu
+26.04 ships 1.0.4 and needs no backport.
 
 ## Python
 

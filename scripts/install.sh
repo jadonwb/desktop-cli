@@ -7,6 +7,7 @@
 #   ./install.sh --offline       require the bundled wheelhouse
 #   ./install.sh --no-system     do not install host packages
 #   ./install.sh --setup-uinput  install the udev rule and user unit (sudo)
+#   ./install.sh --ydotool-deb PATH  install a local ydotool 1.0.4 backport
 #   ./install.sh --system        system install under /opt (run as root)
 #
 # The release directory must contain the wheel and (for offline) a
@@ -28,6 +29,7 @@ WITH_DEV=0
 PYTHON_OVERRIDE=""
 WHEEL_OVERRIDE=""
 WHEELHOUSE_OVERRIDE=""
+YDB_DEB_OVERRIDE=""
 RELOGIN=0
 YDOTOOL_OK=1
 
@@ -78,6 +80,7 @@ while (($#)); do
     --python) shift; PYTHON_OVERRIDE="${1:?--python needs an interpreter}" ;;
     --wheel) shift; WHEEL_OVERRIDE="${1:?--wheel needs a path}" ;;
     --wheelhouse) shift; WHEELHOUSE_OVERRIDE="${1:?--wheelhouse needs a path}" ;;
+    --ydotool-deb) shift; YDB_DEB_OVERRIDE="${1:?--ydotool-deb needs a path}" ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -112,10 +115,32 @@ DISTRO="${PRETTY_NAME:-$OS_ID $OS_VER}"
 note "desktop-mcp installer: $DISTRO"
 if (( DRY_RUN )); then note "dry run: no files or packages will be changed"; fi
 
+# ---- ydotool 1.0.4 backport ------------------------------------------------
+YDB_DEB=""
+if [[ -n "$YDB_DEB_OVERRIDE" ]]; then
+  YDB_DEB="$YDB_DEB_OVERRIDE"
+else
+  for candidate in "$SCRIPT_DIR/ydotool-backport"/ydotool_1.0.4-*.deb \
+                   "$SCRIPT_DIR"/ydotool_1.0.4-*.deb; do
+    if [[ -f "$candidate" ]]; then
+      YDB_DEB="$candidate"
+      break
+    fi
+  done
+fi
+if [[ -n "$YDB_DEB" ]]; then
+  [[ -f "$YDB_DEB" ]] || die "ydotool backport not found: $YDB_DEB"
+  YDB_DEB="$(cd "$(dirname "$YDB_DEB")" && pwd)/$(basename "$YDB_DEB")"
+  if [[ "$OS_ID" == ubuntu || "$OS_ID" == debian ]]; then
+    note "ydotool 1.0.4 backport: $YDB_DEB"
+  fi
+fi
+
 # ---- host packages ---------------------------------------------------------
 install_host_packages() {
   if (( NO_SYSTEM )); then
     note "skipping host packages (--no-system)"
+    [[ -z "$YDB_DEB" ]] || note "skipping the ydotool backport too (--no-system)"
     return
   fi
   case "$OS_ID" in
@@ -132,14 +157,22 @@ install_host_packages() {
     ubuntu|debian)
       local packages=(python3 python3-venv python3-gi gir1.2-atspi-2.0 at-spi2-core grim wtype imagemagick libnotify-bin)
       have hyprctl || die "Hyprland is missing. Enable ppa:cppiber/hyprland, install hyprland, then rerun."
-      have ydotool || packages+=(ydotool)
       note "host packages (apt): ${packages[*]}"
       if (( DRY_RUN )); then
         run sudo apt-get update
         run sudo apt-get install -y "${packages[@]}"
+        if [[ -n "$YDB_DEB" ]]; then
+          run sudo apt-get install -y "$YDB_DEB"
+        fi
       else
         sudo apt-get update
         sudo apt-get install -y "${packages[@]}"
+        if [[ -n "$YDB_DEB" ]]; then
+          sudo apt-get install -y "$YDB_DEB"
+        elif ! have ydotool; then
+          warn "no ydotool 1.0.4 backport in this release; pointer/scroll/drag will be unavailable"
+          YDOTOOL_OK=0
+        fi
       fi
       ;;
     *)

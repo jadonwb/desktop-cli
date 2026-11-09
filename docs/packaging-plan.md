@@ -19,6 +19,10 @@ Implemented in this checkout:
   credentials, and config permissions.
 - `packaging/PKGBUILD` and `packaging/desktop-mcp.install` are the Arch package
   template.
+- `packaging/ydotool-backport/` contains the verified official Ubuntu 26.04
+  ydotool 1.0.4 binary, its pinned source package, checksums, and a native noble
+  rebuild script. The release includes the `.deb`; the installer installs it on
+  24.04 automatically. Docker is optional, not required.
 - `docs/install.md` is the target-machine guide, including SSH, sudo, offline,
   Python selection, ydotool/uinput, and troubleshooting.
 
@@ -36,7 +40,11 @@ Not yet verified:
 - `makepkg` build of the PKGBUILD (makedepends not installed in this run);
 - the real `--setup-uinput` sudo path (this machine's `/dev/uinput` is already
   writable);
-- ws205's Ubuntu 24.04 install and the ydotool 1.0.4 backport.
+- ws205's Ubuntu 24.04 install. The bundled ydotool 1.0.4 binary's dependencies
+  were checked against noble (`libc6 2.39 >= 2.34`,
+  `init-system-helpers 1.66 >= 1.52`), but it has not been installed on noble;
+- a native noble rebuild of ydotool (`build.sh --native`) and the optional
+  Docker build.
 
 ## Goal and constraints
 
