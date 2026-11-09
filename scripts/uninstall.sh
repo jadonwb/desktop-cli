@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Remove the install created by this release.
+# Remove the items this installer creates.
 #
 #   ./uninstall.sh              per-user install (~/.local)
 #   sudo ./uninstall.sh         system install (/opt, /usr/local/bin)
 #   ./uninstall.sh --dry-run    print actions, change nothing
 #   --prefix DIR --bin-dir DIR  match a custom install
 #
-# This uninstaller matches one release. It reads the manifest the installer
-# wrote and refuses to touch an install with a different version. Older
-# installs are removed by hand. Host packages, /dev/uinput, group membership,
-# and the ydotool service are left alone.
+# It removes the command wrapper, the venv, and the udev rule only when the
+# install manifest says this installer created them and their content still
+# matches. Group membership, host packages, the ydotool service, and credentials
+# are left alone.
 set -euo pipefail
 IFS=$'\n\t'
 umask 022
@@ -48,6 +48,28 @@ run() {
   fi
 }
 
+as_root() {
+  if (( EUID == 0 )); then
+    "$@"
+  else
+    sudo "$@"
+  fi
+}
+
+run_root() {
+  if (( DRY_RUN )); then
+    if (( EUID == 0 )); then
+      printf '  +'
+    else
+      printf '  + sudo'
+    fi
+    printf ' %q' "$@"
+    printf '\n'
+    return 0
+  fi
+  as_root "$@"
+}
+
 while (($#)); do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
@@ -82,30 +104,16 @@ note "  prefix  $PREFIX"
 note "  bin     $BIN_DIR"
 (( DRY_RUN )) && note "dry run: no files will be removed"
 
-# The release directory carries the version this uninstaller belongs to.
-WHEEL="$(find "$SCRIPT_DIR" -maxdepth 1 -type f -name 'desktop_mcp-*.whl' \
-  | sort -V | tail -1)"
-[[ -n "$WHEEL" ]] || die "no desktop_mcp wheel next to $SCRIPT_DIR; run the uninstaller from the matching release directory"
-VERSION="$(basename "$WHEEL" | sed -E 's/^desktop_mcp-([^-]+)-.*/\1/')"
-
 MANIFEST="$PREFIX/.desktop-mcp-install"
-[[ -f "$MANIFEST" ]] || die "no matching install manifest at $MANIFEST; this install was not created by the $VERSION release. Remove it manually."
-
+manifest_present=0
+[[ -f "$MANIFEST" ]] && manifest_present=1
 manifest() {
+  [[ -f "$MANIFEST" ]] || return 0
   sed -n "s/^$1=//p" "$MANIFEST" | head -1
 }
-
-[[ "$(manifest format)" == "1" ]] || die "unknown manifest format at $MANIFEST"
-manifest_version="$(manifest version)"
-manifest_prefix="$(manifest prefix)"
-manifest_bin="$(manifest bin)"
-
-[[ "$manifest_version" == "$VERSION" ]] || \
-  die "$PREFIX is version $manifest_version; this uninstaller matches $VERSION. Use the matching release, or remove it manually."
-[[ "$manifest_prefix" == "$PREFIX" ]] || \
-  die "manifest prefix is $manifest_prefix, not $PREFIX"
-[[ "$manifest_bin" == "$BIN_DIR/desktop-mcp" ]] || \
-  die "manifest command is $manifest_bin, not $BIN_DIR/desktop-mcp"
+if (( ! manifest_present )); then
+  warn "no install manifest at $MANIFEST; removing only the command and venv"
+fi
 
 # The uninstaller acts only on files with the exact shape the installer wrote.
 wrapper_is_ours() {
@@ -130,7 +138,7 @@ wrapper_is_ours "$BIN_DIR/desktop-mcp" "$PREFIX/venv/bin/desktop-mcp" && wrapper
 prefix_is_ours "$PREFIX" && prefix_ok=1
 
 if (( ! wrapper_ok && ! prefix_ok )); then
-  die "nothing at $PREFIX matches the $VERSION install; remove it manually"
+  die "nothing at $PREFIX matches this installer; remove it manually"
 fi
 
 label="removed"
@@ -140,17 +148,40 @@ if (( wrapper_ok )); then
   run rm -f "$BIN_DIR/desktop-mcp"
   echo "  $label $BIN_DIR/desktop-mcp"
 else
-  warn "left $BIN_DIR/desktop-mcp alone: it is not the wrapper this release wrote"
+  warn "left $BIN_DIR/desktop-mcp alone: it is not the wrapper this installer wrote"
 fi
 
 if (( prefix_ok )); then
   run rm -rf "$PREFIX/venv"
   echo "  $label $PREFIX/venv"
 else
-  warn "left $PREFIX/venv alone: it is not the venv this release created"
+  warn "left $PREFIX/venv alone: it is not the venv this installer created"
 fi
 
-if (( wrapper_ok || prefix_ok )); then
+# The udev rule is removed only when the manifest says this installer created it
+# and the file still has exactly the rule it wrote. A user could have set up
+# /dev/uinput separately; that rule is never touched.
+udev_rule="$(manifest udev_rule)"
+udev_created="$(manifest udev_rule_created)"
+udev_content="$(manifest udev_rule_content)"
+if [[ "$udev_created" == "1" && -n "$udev_rule" ]]; then
+  if [[ ! -e "$udev_rule" ]]; then
+    note "udev rule already absent: $udev_rule"
+  elif [[ "$(cat "$udev_rule")" == "$udev_content" ]]; then
+    run_root rm -f "$udev_rule"
+    echo "  $label $udev_rule"
+    run_root udevadm control --reload-rules || warn "could not reload udev rules"
+    if [[ -e /dev/uinput ]]; then
+      run_root udevadm trigger /dev/uinput || warn "could not trigger /dev/uinput"
+    fi
+  else
+    warn "left $udev_rule alone: its content changed since install"
+  fi
+elif [[ -n "$udev_rule" && -e "$udev_rule" ]]; then
+  echo "  left $udev_rule: this install did not create it"
+fi
+
+if (( manifest_present && (wrapper_ok || prefix_ok) )); then
   run rm -f "$MANIFEST"
   if (( ! DRY_RUN )) && [[ -d "$PREFIX" && -z "$(ls -A "$PREFIX")" ]]; then
     run rmdir "$PREFIX"
@@ -161,6 +192,7 @@ fi
 cat <<EOF
 
 Left unchanged:
-  host packages, /dev/uinput rule and group, ydotool service, credentials
+  /dev/uinput group membership
+  host packages, ydotool service, credentials
 
 EOF

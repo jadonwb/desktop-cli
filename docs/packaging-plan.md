@@ -21,9 +21,10 @@ Implemented in this checkout:
   prints the version. The old `desktop-mcp-doctor` console script remains only
   inside the venv as a compatibility alias.
 - The installer exposes one command, `desktop-mcp`. It never deletes a prior
-  install; a shadowing per-user wrapper is reported. The install writes
-  `<prefix>/.desktop-mcp-install`, and the matching `uninstall.sh` refuses to
-  touch a different version or a missing manifest.
+  install; a shadowing per-user wrapper is reported. The install manifest records
+  the wrapper, venv, and uniquely named udev rule; `uninstall.sh` removes only
+  those items, and only when their content still matches. It does not remove
+  `/dev/uinput` group membership.
 - `packaging/PKGBUILD` and `packaging/desktop-mcp.install` are the Arch package
   template.
 - `packaging/ydotool-backport/` contains the verified official Ubuntu 26.04
@@ -302,9 +303,9 @@ for 1.0.4; verify 0.1.8 if it is ever supported).
 
 ### Privileged actions
 
-The default installer is **per-user**: the venv, wrapper, and OpenCode snippet
-live under `~/.local`. `--system` switches to `/opt/desktop-mcp` and
-`/usr/local/bin`. Distro packages are always system installs.
+The default is determined by the user: `./install.sh` installs per-user under
+`~/.local`; `sudo ./install.sh` installs system-wide under `/opt/desktop-mcp`
+and `/usr/local/bin`. Distro packages are always system installs.
 
 `install.sh` may run `sudo`, but `--dry-run` prints every command first and the
 docs explain why. The privileged actions are limited to:
@@ -312,9 +313,14 @@ docs explain why. The privileged actions are limited to:
 | Action | Why |
 | --- | --- |
 | `apt-get install` / `pacman -S` host packages | AT-SPI, Hyprland tools, `grim`, `wtype`, ImageMagick, `python3-gi`; on Ubuntu, the ydotool 1.0.4 backport |
-| write `/etc/udev/rules.d/80-uinput.rules` | let the user open `/dev/uinput` for pointer/scroll/drag |
+| write `/etc/udev/rules.d/99-desktop-mcp-uinput.rules` | let the user open `/dev/uinput` for pointer/scroll/drag |
 | `udevadm control --reload-rules` + `udevadm trigger /dev/uinput` | apply the rule without a reboot |
 | `usermod -aG input $USER` **only if** the user is not in the rule's group | group membership; requires a re-login. ws205 is already in `input`, so this is skipped |
+
+The uninstaller removes the uniquely named udev rule only when the install
+manifest says this install created it and its content still matches. It does not
+remove group membership, because the user may have had that access before the
+install.
 
 No sudo is needed for the venv, wrapper, user unit, or the doctor. The installer
 never stores a key. The user unit is enabled with `systemctl --user enable

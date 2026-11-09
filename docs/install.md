@@ -38,24 +38,25 @@ It writes `~/.local/bin/desktop-mcp` and `~/.local/share/desktop-mcp/venv`.
 
 The installer never deletes a prior install. If an earlier per-user
 `~/.local/bin/desktop-mcp` shadows the system command, it prints a warning with
-the exact path. Remove an old install by hand; it is not the installer's or this
-release's uninstaller's job.
+the exact path. Remove an old install by hand; it is not the installer's job.
 
-`uninstall.sh` from this release matches only the install this release created.
-The installer writes a small manifest at
-`<prefix>/.desktop-mcp-install` with the version, prefix, and command path.
-The uninstaller refuses to run when the manifest is missing or names a different
-version.
+`uninstall.sh` removes the items the current installer creates:
+
+- the `desktop-mcp` command wrapper, when it has the exact form this installer
+  writes and points at the expected venv;
+- the venv, when it contains the package console script;
+- the udev rule, only when the install manifest says this installer created it
+  and the file still contains exactly the rule it wrote.
+
+The manifest at `<prefix>/.desktop-mcp-install` records those items. The
+uninstaller does not remove `/dev/uinput` group membership, because that access
+may have existed before the install. It also leaves host packages, the ydotool
+service, and credentials alone.
 
 ```sh
-./uninstall.sh             # remove this release's per-user install
-sudo ./uninstall.sh        # remove this release's system install
+./uninstall.sh             # remove a per-user install
+sudo ./uninstall.sh        # remove a system install
 ```
-
-It removes only the wrapper it wrote and the venv it created, after checking the
-exact wrapper contents and the venv's console script. Host packages,
-`/dev/uinput`, group membership, the ydotool service, and credentials are left
-alone.
 The command is the same in both modes, and so is the MCP configuration:
 
 ```jsonc
@@ -92,7 +93,7 @@ A system install runs these privileged actions:
 | --- | --- |
 | install host packages | AT-SPI, Hyprland tools, `grim`, `wtype`, ImageMagick, Python GI |
 | install the ydotool backport | pointer, scroll, and drag on Ubuntu 24.04 |
-| write `/etc/udev/rules.d/80-uinput.rules` | let the user open `/dev/uinput` |
+| write `/etc/udev/rules.d/99-desktop-mcp-uinput.rules` | let the user open `/dev/uinput` |
 | `udevadm control --reload-rules`, `udevadm trigger /dev/uinput` | apply the rule now |
 | `usermod -aG <group> <user>` | only when the user is not in the group; needs a re-login |
 
@@ -180,6 +181,7 @@ wheelhouse-cp312/        # Ubuntu 24.04 (Python 3.12)
 wheelhouse-cp314/        # Arch / Ubuntu 26.04 (Python 3.14)
 ydotool-backport/
 install.sh
+uninstall.sh
 SHA256SUMS
 ```
 
@@ -199,11 +201,15 @@ write access to `/dev/uinput`:
 KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"
 ```
 
-The installer writes that rule with the group that currently owns
-`/dev/uinput` (`uinput` on Arch, `input` on Ubuntu), reloads udev, and adds the
-target user to the group only when needed. A group change needs a logout/login;
-the installer says so and does not pretend the current session has the new
-group.
+The installer writes that rule to
+`/etc/udev/rules.d/99-desktop-mcp-uinput.rules`, using the group that currently
+owns `/dev/uinput` (`uinput` on Arch, `input` on Ubuntu). The unique filename
+makes ownership unambiguous: `uninstall.sh` removes it only when the install
+manifest says this install created it and the content still matches. The installer
+reloads udev and adds the target user to the group only when needed. A group
+change needs a logout/login; the installer says so and does not pretend the
+current session has the new group. Uninstall leaves group membership alone,
+because the user may have had it before the install.
 
 Check the result:
 
@@ -246,22 +252,25 @@ The venv is reused and the wheel is replaced. Restart the MCP client afterward.
 
 ## Uninstall
 
-Use the uninstaller from the same release that created the install. It reads
-`<prefix>/.desktop-mcp-install` and refuses to touch an install with a different
-version or a missing manifest. Older installs are removed by hand.
+Use `uninstall.sh` from the release that installed it. It removes the items the
+current installer creates, and only when it can attribute them uniquely:
 
 ```sh
 ./uninstall.sh             # per-user
 sudo ./uninstall.sh        # system
 ```
 
-It removes only the wrapper with the exact two-line form the installer writes
-and a venv containing the package's console script. `--dry-run` prints the
-actions first.
+- The `desktop-mcp` wrapper is removed only when it has the exact two-line form
+  the installer writes and points at the expected venv.
+- The venv is removed only when it contains the package console script.
+- The udev rule is removed only when `<prefix>/.desktop-mcp-install` says this
+  install created it and the file still contains exactly the rule it wrote.
+- `/dev/uinput` group membership is left alone: the user may have had it before
+  the install, so it is not uniquely attributable.
 
-Host packages, `/etc/udev/rules.d/80-uinput.rules`, group membership, the ydotool
-user unit, and credentials are left alone. Remove those by hand only if nothing
-else uses them.
+`--dry-run` prints the actions first. Host packages, the ydotool user unit, and
+credentials are left unchanged; remove those by hand only if nothing else uses
+them.
 
 ## Troubleshooting
 

@@ -37,6 +37,9 @@ PREFIX_OVERRIDE=""
 BIN_OVERRIDE=""
 RELOGIN=0
 YDOTOOL_OK=1
+UDEV_RULE_CREATED=0
+UDEV_RULE_FILE=/etc/udev/rules.d/99-desktop-mcp-uinput.rules
+UDEV_RULE_CONTENT=""
 
 usage() {
   sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -419,20 +422,6 @@ if (( ! DRY_RUN )); then
 fi
 write_wrapper "$BIN_DIR/desktop-mcp" desktop-mcp
 
-# Record what this release installed. The matching uninstall.sh reads this
-# manifest and refuses to touch an install from a different version.
-MANIFEST="$PREFIX/.desktop-mcp-install"
-if (( DRY_RUN )); then
-  printf '  + write %s\n' "$MANIFEST"
-else
-  {
-    printf 'format=1\n'
-    printf 'version=%s\n' "$VERSION"
-    printf 'prefix=%s\n' "$PREFIX"
-    printf 'bin=%s\n' "$BIN_DIR/desktop-mcp"
-  } > "$MANIFEST"
-  chmod 644 "$MANIFEST"
-fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) warn "$BIN_DIR is not on PATH; add it or call $BIN_DIR/desktop-mcp directly" ;;
@@ -491,10 +480,13 @@ setup_uinput() {
   local group rule
   group="$(uinput_group)"
   rule="KERNEL==\"uinput\", GROUP=\"$group\", MODE=\"0660\", OPTIONS+=\"static_node=uinput\""
+  UDEV_RULE_FILE=/etc/udev/rules.d/99-desktop-mcp-uinput.rules
+  UDEV_RULE_CONTENT="$rule"
+  UDEV_RULE_CREATED=1
   note "configuring /dev/uinput (group $group)"
 
   if (( DRY_RUN )); then
-    printf '  + printf %%s\\n %q | sudo tee /etc/udev/rules.d/80-uinput.rules\n' "$rule"
+    printf '  + printf %%s\\n %q | sudo tee %s\n' "$rule" "$UDEV_RULE_FILE"
     run_root udevadm control --reload-rules
     if [[ -e /dev/uinput ]]; then
       run_root udevadm trigger /dev/uinput
@@ -505,9 +497,11 @@ setup_uinput() {
     return
   fi
 
-  local rule_file=/etc/udev/rules.d/80-uinput.rules
-  if [[ ! -f "$rule_file" ]] || ! grep -qxF "$rule" "$rule_file" 2>/dev/null; then
-    printf '%s\n' "$rule" | as_root tee "$rule_file" >/dev/null
+  if [[ ! -f "$UDEV_RULE_FILE" ]] || ! grep -qxF "$rule" "$UDEV_RULE_FILE" 2>/dev/null; then
+    if [[ -f "$UDEV_RULE_FILE" ]]; then
+      warn "updating $UDEV_RULE_FILE to the current /dev/uinput group"
+    fi
+    printf '%s\n' "$rule" | as_root tee "$UDEV_RULE_FILE" >/dev/null
   fi
   as_root udevadm control --reload-rules
   if [[ -e /dev/uinput ]]; then
@@ -534,6 +528,27 @@ if (( SETUP_UINPUT )); then
   fi
 else
   note "skipping /dev/uinput setup (--no-uinput)"
+fi
+
+# Record the items this installer created. The uninstaller removes these known
+# items and nothing else. The udev rule uses a unique filename so its ownership
+# is unambiguous; group membership is not recorded because it cannot be.
+MANIFEST="$PREFIX/.desktop-mcp-install"
+if (( DRY_RUN )); then
+  printf '  + write %s\n' "$MANIFEST"
+else
+  {
+    printf 'format=1\n'
+    printf 'version=%s\n' "$VERSION"
+    printf 'prefix=%s\n' "$PREFIX"
+    printf 'bin=%s\n' "$BIN_DIR/desktop-mcp"
+    printf 'udev_rule=%s\n' "$UDEV_RULE_FILE"
+    printf 'udev_rule_created=%s\n' "$UDEV_RULE_CREATED"
+    if (( UDEV_RULE_CREATED )); then
+      printf 'udev_rule_content=%s\n' "$UDEV_RULE_CONTENT"
+    fi
+  } > "$MANIFEST"
+  chmod 644 "$MANIFEST"
 fi
 
 # The ydotool service is a user unit; it needs the graphical user session.

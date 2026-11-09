@@ -150,8 +150,9 @@ one `desktop-mcp` command, sets up `/dev/uinput`, enables the ydotool user unit,
 and runs `desktop-mcp doctor` automatically. It never deletes a prior install;
 if an earlier per-user wrapper shadows the system command, it prints the path so
 you can remove it manually. The release also contains `uninstall.sh`, which
-removes only the install created by that same release (it checks a versioned
-manifest in the install prefix).
+removes the command, the venv, and the uniquely named udev rule only when the
+install manifest says this install created them and their content still matches.
+It leaves `/dev/uinput` group membership alone.
 
 See [docs/install.md](docs/install.md) for Arch, Ubuntu, SSH, sudo, and offline
 details. The Arch package template is in `packaging/PKGBUILD`.
