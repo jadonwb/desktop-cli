@@ -122,6 +122,42 @@ It should:
 `wtype` works on Hyprland through the virtual-keyboard protocol. It does not
 work on GNOME/Mutter, which is fine for ws205's Hyprland session.
 
+## Python interpreter and wheelhouse
+
+Do not hardcode the interpreter version. The installer must:
+
+1. Discover a Python that can import `gi`, require `Atspi` 2.0, and open the
+   AT-SPI desktop. Test this, not just `python3 --version`.
+2. Allow `--python PATH`; validate the same import/typelib check before creating
+   anything.
+3. Create the venv from that interpreter with `--system-site-packages`, so the
+   venv sees the system PyGObject/Atspi and the AT-SPI D-Bus typelib.
+4. Fail with a clear message if the chosen Python is newer than the system
+   PyGObject build. A newer Python does not see a C extension built for the
+   system Python; the user would need a matching PyGObject/Atspi build.
+5. Install a wheelhouse matching the chosen interpreter ABI, or fetch from PyPI
+   when online. `pydantic-core` is compiled, so a cp312 wheelhouse does not work
+   in a cp313/cp314 venv.
+
+The MCP client launches the venv's `desktop-mcp` console script, so the runtime
+interpreter is fixed at install time; the user does not choose a different
+Python at run time.
+
+The system Python is the safe default on Ubuntu: `python3-gi` is built for it.
+A newer Python is supported only when PyGObject/Atspi is available for that
+interpreter. This is the main difference from a pure-Python MCP such as
+`pdf-mcp`, which `pipx` can install without a system ABI dependency.
+
+An alternate install path, once the host packages and udev rule exist, is:
+
+```sh
+pipx install --system-site-packages desktop-mcp
+```
+
+It is not the complete setup because `pipx` will not install `grim`, `wtype`,
+Hyprland, ImageMagick, or the uinput rule. The installer remains the supported
+path; `pipx` is a convenience for an already-prepared machine.
+
 ## ydotool and uinput
 
 This is the main portability risk.
@@ -226,6 +262,33 @@ The group step is the only one that cannot take effect in the current session.
 The installer prints that explicitly, and the doctor keeps failing until the
 user logs back in and `/dev/uinput` is writable.
 
+## Long-term dependency reduction
+
+The tool should converge toward fewer host dependencies, but each step has a
+different cost:
+
+| Dependency | Now | Possible reduction |
+| --- | --- | --- |
+| `ydotool` + `ydotoold` + socket | pointer click/scroll/drag | Python `uinput` backend removes ydotool/daemon/socket/version; still needs `/dev/uinput` |
+| `/dev/uinput` + udev rule | required by ydotool/uinput | Wayland virtual-pointer removes it entirely; `wlrctl` covers click/move/scroll, drag needs a small press/move/release helper |
+| `hyprctl` | window list/focus/move/resize/cursor warp | Hyprland Unix socket can be spoken directly from Python; later |
+| `grim` | screenshots | `wlr-screencopy` protocol client; later |
+| `wtype` | keyboard | virtual-keyboard protocol client; later |
+| PyGObject/Atspi | accessibility tree and actions | AT-SPI over D-Bus with `dbus-next`; removes the system C-extension/ABI coupling, but is a substantial rewrite |
+
+Important limit: **Hyprland IPC is window-level control plus cursor warp. It
+cannot click inside an application, scroll a widget, or drag content.** Those
+need `uinput` or the virtual-pointer protocol.
+
+Recommended order:
+
+1. ydotool 1.0.4 backport for the first Ubuntu install.
+2. Python `uinput` backend spike; if it passes, ydotool becomes a fallback.
+3. Wayland virtual-pointer spike for click/move/scroll; add a drag helper if it
+   is small enough. If it passes, remove `/dev/uinput` entirely.
+4. Only then consider AT-SPI over D-Bus, Hyprland-socket Python, and protocol
+   clients for `grim`/`wtype`. Those are larger rewrites, not packaging work.
+
 ## Package formats
 
 | Format | Verdict |
@@ -262,13 +325,17 @@ Packaging exposes some tool gaps that should be fixed alongside it:
    actual group/ACL, ydotool version/socket/unit, Hyprland reachability, key
    source, MCP client config.
 3. **Installer** — release artifact path, wheelhouse/offline mode, user vs
-   system prefix, idempotence, no secrets, `--check`/`--dry-run`.
+   system prefix, idempotence, no secrets, `--check`/`--dry-run`, discovery of a
+   `gi`-capable Python and an ABI-matched wheelhouse.
 4. **Arch package** — PKGBUILD/AUR and a `desktop-mcp.install` message.
 5. **Ubuntu package** — PPA/.deb, private venv, Hyprland PPA dependency,
    ydotool backport.
 6. **CI** — unit tests, shellcheck, wheel build, `namcap`/`lintian`, live
    ws205/Omarchy checks.
-7. **Tool features still open** — Quickshell/layer-surface goals, failed-goal
+7. **Pointer backend spike** — Python `uinput` (`python-evdev`) for
+   click/scroll/drag; then Wayland virtual-pointer for a no-`/dev/uinput` path.
+   Keep ydotool as the fallback.
+8. **Tool features still open** — Quickshell/layer-surface goals, failed-goal
    cleanup of launched apps, live visual drag/scroll goals, event-driven waits,
    capture-on-change evidence, automatic AT-SPI/window mapping.
 
@@ -281,19 +348,22 @@ Settled:
 - The installer **may run sudo**, with `--dry-run`, exact command output, and
   docs explaining each privileged action. The group step is skipped when the
   user already has access and is never silent.
+- **Offline installation is supported**: ship the target wheelhouse and
+  checksums.
+- **Never hardcode Python.** The installer discovers a `gi`-capable Python,
+  creates the venv from it, and uses an ABI-matched wheelhouse. A newer Python
+  is supported only when PyGObject/Atspi is available for that interpreter.
 
 Open:
 
-1. Is **offline installation** required? Recommendation: yes; ship the target
-   wheelhouse and checksums.
-2. Should the Ubuntu PPA ship the app and the ydotool 1.0.4 backport together,
+1. Should the Ubuntu PPA ship the app and the ydotool 1.0.4 backport together,
    or keep the backport in a separate PPA? Recommendation: together, so one
    dependency chain is installable.
-3. Should the **Python uinput backend** spike happen before the first ws205
+2. Should the **Python uinput backend** spike happen before the first ws205
    install or after? Recommendation: after the backport path works, then make
    it the default if it passes. That keeps the first install low-risk and may
    remove ydotool later.
-4. Does the first release need Ubuntu 26.04 support, or is 24.04 the only
+3. Does the first release need Ubuntu 26.04 support, or is 24.04 the only
    target? Recommendation: 24.04 first, 26.04 once the installer is proven.
 
 ## Research record
