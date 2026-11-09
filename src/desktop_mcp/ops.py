@@ -426,6 +426,9 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
 
         if args.get("window"):
             hyprland.focus(str(args["window"]))
+            # Focus is asynchronous in the compositor; typing before the
+            # surface accepts input lands in the previous window.
+            time.sleep(0.15)
 
         if target:
             app = _app_hint(args, target)
@@ -451,6 +454,7 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
             raise ToolError("invalid_request", "key requires key=")
         if args.get("window"):
             hyprland.focus(str(args["window"]))
+            time.sleep(0.15)
         return input.key(key_name)
 
     if action == "scroll":
@@ -463,6 +467,36 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
             int(target_x) if target_x is not None else None,
             int(target_y) if target_y is not None else None,
         )
+
+    if action == "hover":
+        if target.get("description") and not any(
+            target.get(key) for key in ("id", "role", "name")
+        ):
+            found, point = _describe_target(args, target)
+            if point is None:
+                raise ToolError("target_not_found", "visual target has no point")
+            return {
+                "action": "hover",
+                "method": found.get("method"),
+                "point": point,
+                "find": found,
+                "move": input.move(*point),
+            }
+        if target.get("x") is not None and target.get("y") is not None:
+            point = (int(target["x"]), int(target["y"]))
+            return {"action": "hover", "point": point, "move": input.move(*point)}
+        _, info = atspi.find(
+            _require_app(args, target),
+            role=target.get("role"),
+            name=target.get("name"),
+            node_id=target.get("id"),
+        )
+        point = _info_point(info, _window(args, target))
+        if point is None:
+            raise ToolError(
+                "action_not_supported", "target has no hover point", {"target": info}
+            )
+        return {"action": "hover", "point": point, "move": input.move(*point)}
 
     if action == "drag":
         destination = args.get("to") or {}

@@ -207,7 +207,13 @@ def _match_text(step: dict[str, Any], condition: dict[str, Any]) -> dict[str, An
     value = condition.get("value")
     if not value:
         raise ToolError("invalid_request", "assert/text requires condition.value")
-    selector = condition.get("app") or condition.get("class") or condition.get("title")
+    selector = (
+        condition.get("app")
+        or condition.get("class")
+        or condition.get("title")
+        or step.get("app")
+        or step.get("window")
+    )
     snapshot = terminals.text(str(selector) if selector else None)
     text = str(snapshot.get("text", ""))
     if str(value) not in text:

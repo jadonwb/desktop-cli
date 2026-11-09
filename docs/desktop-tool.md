@@ -222,7 +222,8 @@ untouched.
 ### `plan`
 
 A plan is an ordered list of steps executed locally in one call, with no model
-in the loop. It is the right surface for a known sequence, a replay, or a test.
+in the loop. It is for a fixed replay or test; normal multi-step agent work uses
+`op=goal`.
 Steps reuse the normal fields plus `assert`; the whole plan is validated before
 the first action runs.
 
@@ -278,11 +279,38 @@ a tool and there is no model call between two actions.
 | `success` | deterministic predicate checked against live state |
 | `keywords` | words that help the decider (`["settings", "logs"]`) |
 | `max_steps` | action cap for this objective, default 8 |
+| `surface` | `auto`, `atspi`, `keyboard`, `terminal`, `visual`, `launch`, `focus`, `close` |
+| `input` | text typed for `keyboard` or `terminal` |
+| `keys` | keys pressed after `input`, e.g. `["Return"]` |
+| `window` | window selector for keyboard/terminal/focus/close |
+| `launch` | app name or `{app, args}` for `surface:"launch"` |
+| `visual` | visual action object, described below |
 
 Include navigation as its own objective. Do not ask the decider to open a
 dialog from a page that does not contain its trigger. Use `bindings` for values
 keyed by control name; the policy offers typed and slider controls only when a
 binding matches.
+
+A non-`auto` surface constrains the action space: the policy offers only that
+surface's candidate. `auto` lets the decider choose among the candidates the
+planner supplied.
+
+#### Visual actions
+
+`surface:"visual"` resolves targets from a description with Jev `Noul` + `Box`:
+
+```jsonc
+{"action": "click",  "target": {"description": "the gear button"}}
+{"action": "type",   "target": {"description": "the search field"}, "text": "hello"}
+{"action": "drag",   "target": {"description": "the slider knob"}, "to": {"description": "the track end"}}
+{"action": "scroll", "target": {"description": "the log list"}, "direction": "down", "amount": 5}
+{"action": "hover",  "target": {"description": "the tooltip icon"}}
+{"action": "key",    "key": "Return"}
+{"action": "click_sequence", "targets": ["the 3 key", "the 8 key", "the = key"]}
+```
+
+`click_sequence` locates every target in one image request, then clicks them in
+order. It is the path for a GUI keypad with no accessible children.
 
 #### Success predicates
 
@@ -292,6 +320,7 @@ binding matches.
 | `window` | `class`, `title`, or `app`; `state=exists|gone|focused` | dialog opened or closed |
 | `value` | selector plus `equals`, `min`, `max`, or `text_equals` | slider at 75, entry at `atlas` |
 | `text` | `value` (contains) | terminal output |
+| `visual` | `question`, `min_probability` | no accessible state; Jev Noul on a screenshot |
 
 Make the predicate page-specific. A shared sidebar label such as `Overview`
 matches on every page; a button that exists only on the target page does not.
@@ -413,9 +442,12 @@ then pointer events or the shell's IPC (`qs ipc`, `omarchy-shell`).
 3. Call `op=goal` once. The server offers the live controls to Jev, executes the
    chosen action, and checks the predicate. Do not hand-write clicks for a task
    the goal runner can verify.
-4. Use `op=plan` when the exact sequence is known or when replaying a test.
-5. Use the primitives (`observe`, `act`, `wait`, `find`, `screenshot`) only to
-   repair a failed goal, probe an unknown page, or write its predicates.
+4. Use `op=plan` only to replay a fixed test or macro; normal agent work uses
+   `op=goal`.
+5. Use the primitives (`observe`, `act`, `wait`, `find`, `screenshot`) only for
+   a single simple action (close, focus, screenshot) or to repair a failed goal,
+   probe an unknown page, or write its predicates. Any multi-step or
+   multi-input task belongs in `op=goal`.
 6. Use `set_value` for sliders/scroll bars, `force_pointer` for custom QML
    items, and `layers` for Quickshell panels.
 

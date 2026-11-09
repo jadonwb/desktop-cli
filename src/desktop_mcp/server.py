@@ -20,11 +20,12 @@ from .ops import dispatch
 from .schema import DESKTOP_SCHEMA
 
 TOOL_DESCRIPTION = (
-    "One tool for the local Hyprland desktop. Observe first, then run a "
-    "verified goal (op=goal) or a known sequence (op=plan) locally. Jev is the "
-    "internal per-step decider; it never calls tools. Use observe/act/wait/find/"
-    "screenshot as primitives for repair or debugging. See the server "
-    "instructions for the goal spec and planning workflow."
+    "One tool for the local Hyprland desktop. The normal API is op=goal: give "
+    "objectives and Jev decides each action locally, with deterministic "
+    "verification. Use observe/act/wait/find/screenshot only for a single "
+    "simple action (close, focus, screenshot) or to repair a failed goal; do "
+    "not hand-write a multi-step sequence. op=plan is only for replaying a "
+    "fixed test. See the server instructions for the goal spec."
 )
 
 SERVER_INSTRUCTIONS = """
@@ -71,20 +72,35 @@ Predicates (`success.kind`):
 - `window`: `class`, `title`, or `app`; `state=exists|gone|focused`.
 - `value`: slider/entry value; `equals`, `min`, `max`, or `text_equals`.
 - `text`: terminal text contains `value`.
+- `visual`: `question` + `min_probability`; a Jev Noul on a screenshot, only
+  when no accessible state can observe the result.
+
+For a non-AT-SPI objective set `surface`:
+- `keyboard`: `input`, `keys`, `window`; type a value or shortcut.
+- `terminal`: `input`, `keys`, `window`; verify with a `text` predicate.
+- `visual`: `visual:{action,...}`; `click`, `type`, `drag`, `scroll`, `hover`,
+  `key`, or `click_sequence` with description targets.
+- `launch`: `launch` app or `{app,args}`; verify a window predicate.
+- `focus`/`close`: `window`; verify a window state.
+
+A non-`auto` surface restricts the candidate set. Use `auto` only when the
+planner intentionally offers several surfaces.
 
 op="goal" returns `ok=false` with `failed` when a predicate never holds. Read the
 trace before retrying; a duplicate action usually means an ambiguous predicate.
 
 ## Deterministic sequences
 
-Use op="plan" when the exact sequence is known or replaying a fixed test. Steps
-run locally with no model calls and may include op="assert" with the same
-predicate shape. It stops at the first failure unless continue_on_error=true.
+op="plan" is for replaying a fixed test or macro, not normal agent work. Any
+multi-step or multi-input task goes through op="goal" so Jev decides. Plans run
+locally with no model calls and may include op="assert" with the same predicate
+shape. They stop at the first failure unless continue_on_error=true.
 
 ## Primitives
 
-observe, act, wait, screenshot, and find remain available for repair, debugging,
-and probes. Prefer tree `id`, then `role` + `name`, then `description`, then
+Use observe/act only for a single simple action (close, focus, screenshot) or
+to repair a failed goal. Any multi-step or multi-input task belongs in op=goal
+so Jev decides. Prefer tree `id`, then `role` + `name`, then `description`, then
 `x`/`y`. Use action="set_value" for sliders and scroll bars, action="scroll" for
 lists (pass x/y inside the scrollable view when there is no better target), and
 force_pointer=true for custom QML items whose AT-SPI action does nothing.

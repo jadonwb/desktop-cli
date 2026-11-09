@@ -28,7 +28,17 @@ DEFAULT_VERIFY_MS = 1200
 DEFAULT_WAIT_MS = 200
 DEFAULT_MAX_WAITS = 4
 DEFAULT_MAX_NODES = 300
-SUCCESS_KINDS = ("tree", "window", "value", "text")
+SUCCESS_KINDS = ("tree", "window", "value", "text", "visual")
+SURFACES = (
+    "auto",
+    "atspi",
+    "keyboard",
+    "terminal",
+    "visual",
+    "launch",
+    "focus",
+    "close",
+)
 # A goal never performs these without an explicit opt-in. The pattern is
 # deliberately conservative: a false positive is a harmless confirmation, a
 # false negative can destroy data or send a message.
@@ -80,6 +90,12 @@ class Objective:
     success: dict[str, Any]
     keywords: list[str] = field(default_factory=list)
     max_steps: int = 8
+    surface: str = "auto"
+    input: str | None = None
+    keys: list[str] = field(default_factory=list)
+    window: str | None = None
+    launch: dict[str, Any] | None = None
+    visual: dict[str, Any] | None = None
 
 
 @dataclass
@@ -92,6 +108,159 @@ class Candidate:
     name: str
     value: Any = None
     destructive: bool = False
+
+    def run(self, app: str) -> dict[str, Any]:
+        """Execute this candidate. Keyboard macros need more than one act call."""
+        if self.kind == "keys":
+            data = self.value or {}
+            window = data.get("window")
+            steps: list[dict[str, Any]] = []
+            if data.get("text"):
+                args: dict[str, Any] = {
+                    "app": app,
+                    "action": "type",
+                    "text": str(data["text"]),
+                }
+                if window:
+                    args["window"] = str(window)
+                steps.append(ops.act(args))
+            for key in data.get("keys") or []:
+                args = {"app": app, "action": "key", "key": str(key)}
+                if window:
+                    args["window"] = str(window)
+                steps.append(ops.act(args))
+            return {"method": "keys", "steps": steps}
+        if self.kind == "visual":
+            data = self.value or {}
+            action = str(data.get("action") or "click")
+            target = data.get("target") or {}
+            destination = data.get("to") or {}
+            window = data.get("window")
+            selector = window or app
+
+            def find_args(point: dict[str, Any]) -> dict[str, Any]:
+                args: dict[str, Any] = {"app": app, "target": point}
+                if window:
+                    args["window"] = window
+                return args
+
+            if action == "click":
+                args = {"app": app, "action": "click", "target": target}
+                if window:
+                    args["window"] = window
+                return ops.act(args)
+            if action == "click_sequence":
+                targets = [str(value) for value in data.get("targets") or []]
+                if not targets:
+                    raise ToolError(
+                        "invalid_request", "visual click_sequence needs targets"
+                    )
+                ops.act({"action": "focus", "window": selector})
+                time.sleep(0.2)
+                shot = ops.screenshot({"window": selector})
+                located = jev.locate_many(
+                    targets, shot["path"], window=shot.get("window")
+                )
+                steps = []
+                for item in located["targets"]:
+                    point = ops._box_center(shot["window"], item["box"])
+                    steps.append(
+                        ops.act(
+                            {
+                                "action": "click",
+                                "target": {"x": point[0], "y": point[1]},
+                            }
+                        )
+                    )
+                    time.sleep(0.05)
+                return {
+                    "method": "visual-click-sequence",
+                    "locate": located,
+                    "steps": steps,
+                }
+            if action == "type":
+                found = ops.find(find_args(target))
+                point = found.get("point")
+                steps = []
+                if point:
+                    steps.append(
+                        ops.act(
+                            {
+                                "action": "click",
+                                "target": {"x": point[0], "y": point[1]},
+                            }
+                        )
+                    )
+                steps.append(
+                    ops.act({"action": "type", "text": str(data.get("text") or "")})
+                )
+                return {"method": "visual-type", "find": found, "steps": steps}
+            if action == "drag":
+                source = ops.find(find_args(target))
+                dest = ops.find(find_args(destination))
+                source_point = source.get("point")
+                dest_point = dest.get("point")
+                if not source_point or not dest_point:
+                    raise ToolError(
+                        "target_not_found",
+                        "visual drag needs a point for both ends",
+                        {"from": source, "to": dest},
+                    )
+                return ops.act(
+                    {
+                        "action": "drag",
+                        "target": {"x": source_point[0], "y": source_point[1]},
+                        "to": {"x": dest_point[0], "y": dest_point[1]},
+                        "duration_ms": int(data.get("duration_ms") or 250),
+                    }
+                )
+            if action in ("scroll", "hover"):
+                found = ops.find(find_args(target))
+                point = found.get("point")
+                if not point:
+                    raise ToolError(
+                        "target_not_found",
+                        f"visual {action} needs a point",
+                        {"find": found},
+                    )
+                if action == "scroll":
+                    return ops.act(
+                        {
+                            "action": "scroll",
+                            "direction": str(data.get("direction") or "down"),
+                            "amount": int(data.get("amount") or 3),
+                            "target": {"x": point[0], "y": point[1]},
+                        }
+                    )
+                return ops.act(
+                    {"action": "hover", "target": {"x": point[0], "y": point[1]}}
+                )
+            if action == "key":
+                args = {"action": "key", "key": str(data.get("key") or "")}
+                if window:
+                    args["window"] = window
+                return ops.act(args)
+            raise ToolError(
+                "invalid_request", f"unknown visual action {action!r}"
+            )
+        if self.kind == "launch":
+            data = self.value or {}
+            return ops.act(
+                {
+                    "action": "launch",
+                    "app": str(data["app"]),
+                    "args": [str(value) for value in data.get("args") or []],
+                }
+            )
+        if self.kind in ("close", "focus"):
+            data = self.value or {}
+            return ops.act(
+                {
+                    "action": self.kind,
+                    "window": str(data.get("window") or app),
+                }
+            )
+        return ops.act({"app": app, **self.args()})
 
     def args(self) -> dict[str, Any]:
         target = {"id": self.target_id}
@@ -151,6 +320,12 @@ def build_candidates(
     bindings: dict[str, Any] | None = None,
     *,
     include_wait: bool = False,
+    surface: str = "auto",
+    input_text: str | None = None,
+    keys: list[str] | None = None,
+    window: str | None = None,
+    launch: dict[str, Any] | None = None,
+    visual: dict[str, Any] | None = None,
 ) -> list[Candidate]:
     """Turn a visible AT-SPI tree into the only actions the decider may pick."""
     bindings = bindings or {}
@@ -166,7 +341,9 @@ def build_candidates(
         seen.add(candidate.key)
         candidates.append(candidate)
 
-    for node in tree:
+    # A non-auto surface is an explicit constraint. Do not fall back to
+    # unrelated AT-SPI widgets when the planner asked for close/keyboard/visual.
+    for node in (tree if surface in ("auto", "atspi") else []):
         role = str(node.get("role") or "").lower()
         name = str(node.get("name") or "").strip()
         states = set(node.get("states") or [])
@@ -216,6 +393,83 @@ def build_candidates(
                     value=value,
                 )
             )
+    if surface == "visual" and visual:
+        action = str(visual.get("action") or "click")
+        target = visual.get("target") or {}
+        description = str(target.get("description") or "")
+        if action == "click_sequence":
+            targets = [str(value) for value in visual.get("targets") or []]
+            description = ", ".join(targets)
+            label = f"Visual click sequence: {description}"
+        else:
+            label = f"Visual {action}"
+            if description:
+                label += f' "{description}"'
+        add(
+            Candidate(
+                key=f"visual|{action}|{description}|{window or ''}",
+                label=label,
+                kind="visual",
+                target_id="",
+                role="",
+                name=description,
+                value={**visual, "window": window},
+            )
+        )
+
+    if surface == "launch" and launch:
+        app_name = str(launch.get("app") or "")
+        add(
+            Candidate(
+                key=f"launch|{app_name}|{','.join(str(v) for v in launch.get('args') or [])}",
+                label=f'Launch "{app_name}"',
+                kind="launch",
+                target_id="",
+                role="",
+                name=app_name,
+                value=launch,
+            )
+        )
+
+    if surface in ("close", "focus"):
+        selector = window or str((launch or {}).get("app") or "")
+        if selector:
+            add(
+                Candidate(
+                    key=f"{surface}|{selector}",
+                    label=f'{surface.title()} window "{selector}"',
+                    kind=surface,
+                    target_id="",
+                    role="",
+                    name=selector,
+                    value={"window": selector},
+                )
+            )
+
+    if surface in ("auto", "keyboard", "terminal") and (input_text or keys):
+        parts = []
+        if input_text:
+            parts.append(f'Type "{input_text}"')
+        if keys:
+            parts.append(f"press {', '.join(keys)}")
+        label = " then ".join(parts)
+        label += " [terminal]" if surface == "terminal" else " [keyboard]"
+        add(
+            Candidate(
+                key=f"keys|{window or ''}|{input_text or ''}|{','.join(keys or [])}",
+                label=label,
+                kind="keys",
+                target_id="",
+                role="",
+                name="",
+                value={
+                    "text": input_text,
+                    "keys": list(keys or []),
+                    "window": window,
+                },
+            )
+        )
+
     if include_wait:
         candidates.append(
             Candidate(
@@ -283,7 +537,38 @@ def _changed(
     return after, changed
 
 
+def _visual_succeeds(app: str, condition: dict[str, Any]) -> bool:
+    """Ask Jev whether a screenshot satisfies the condition.
+
+    This is the fallback for apps that expose no accessible state. It is
+    probabilistic, unlike the tree/window/value/text predicates; callers that
+    use it accept that tradeoff explicitly via ``kind="visual"``.
+    """
+    if not jev.configured():
+        return False
+    try:
+        shot = ops.screenshot({"app": app})
+        data = jev.decide(
+            {"screen": "screen"},
+            {
+                "result": {
+                    "type": "noul",
+                    "instructions": str(condition["question"]),
+                }
+            },
+            image_path=shot["path"],
+        )
+    except ToolError:
+        return False
+    probability = float(
+        ((data.get("answers") or {}).get("result") or {}).get("noul") or 0.0
+    )
+    return probability >= float(condition.get("min_probability", 0.7))
+
+
 def _succeeds(app: str, condition: dict[str, Any], timeout_ms: int) -> bool:
+    if condition.get("kind") == "visual":
+        return _visual_succeeds(app, condition)
     step = {"app": app, "condition": condition, "timeout_ms": max(1, timeout_ms)}
     try:
         plan.assert_condition(step)
@@ -463,6 +748,25 @@ def _validate_success(success: Any, index: int) -> dict[str, Any]:
         if not str(success.get("value") or "").strip():
             raise ToolError("invalid_request", f"{where} (text) needs value")
 
+    elif kind == "visual":
+        if not str(success.get("question") or "").strip():
+            raise ToolError(
+                "invalid_request",
+                f"{where} (visual) needs question",
+            )
+        try:
+            probability = float(success.get("min_probability", 0.7))
+        except (TypeError, ValueError) as exc:
+            raise ToolError(
+                "invalid_request",
+                f"{where} (visual) min_probability must be a number",
+            ) from exc
+        if not 0.0 <= probability <= 1.0:
+            raise ToolError(
+                "invalid_request",
+                f"{where} (visual) min_probability must be between 0 and 1",
+            )
+
     return dict(success)
 
 
@@ -500,12 +804,152 @@ def normalize_objectives(objectives: Any) -> list[Objective]:
             ) from exc
         if max_steps < 1:
             raise ToolError("invalid_request", f"objective {index} max_steps must be >= 1")
+
+        surface = str(item.get("surface") or "auto").lower()
+        if surface not in SURFACES:
+            raise ToolError(
+                "invalid_request",
+                f"objective {index} has unknown surface {surface!r}",
+                {"surfaces": list(SURFACES)},
+            )
+        input_text = item.get("input")
+        if input_text is not None:
+            input_text = str(input_text)
+        keys = [str(value) for value in item.get("keys") or []]
+        window = item.get("window")
+        if window is not None:
+            window = str(window)
+
+        launch = item.get("launch")
+        if isinstance(launch, str):
+            launch = {"app": launch, "args": []}
+        elif isinstance(launch, dict):
+            if not str(launch.get("app") or "").strip():
+                raise ToolError(
+                    "invalid_request",
+                    f"objective {index} launch needs app",
+                )
+            launch = {
+                "app": str(launch["app"]),
+                "args": [str(value) for value in launch.get("args") or []],
+            }
+        elif launch is not None:
+            raise ToolError(
+                "invalid_request",
+                f"objective {index} launch must be a string or object",
+            )
+
+        visual = item.get("visual")
+        if visual is not None:
+            if not isinstance(visual, dict):
+                raise ToolError(
+                    "invalid_request",
+                    f"objective {index} visual must be an object",
+                )
+            action = str(visual.get("action") or "").lower()
+            if action not in (
+                "click",
+                "type",
+                "drag",
+                "scroll",
+                "hover",
+                "key",
+                "click_sequence",
+            ):
+                raise ToolError(
+                    "invalid_request",
+                    f"objective {index} visual has unknown action {action!r}",
+                )
+            visual = dict(visual)
+            visual["action"] = action
+            if action == "click_sequence":
+                targets = visual.get("targets")
+                if not isinstance(targets, list) or not targets:
+                    raise ToolError(
+                        "invalid_request",
+                        f"objective {index} visual click_sequence needs targets",
+                    )
+                visual["targets"] = [
+                    str(value) for value in targets if str(value).strip()
+                ]
+                if not visual["targets"]:
+                    raise ToolError(
+                        "invalid_request",
+                        f"objective {index} visual click_sequence needs targets",
+                    )
+            if action == "type" and not str(visual.get("text") or "").strip():
+                raise ToolError(
+                    "invalid_request", f"objective {index} visual type needs text"
+                )
+            if action == "key" and not str(visual.get("key") or "").strip():
+                raise ToolError(
+                    "invalid_request", f"objective {index} visual key needs key"
+                )
+            if action in ("click", "type", "drag", "scroll", "hover"):
+                target = visual.get("target") or {}
+                if not isinstance(target, dict) or not (
+                    str(target.get("description") or "").strip()
+                    or (
+                        target.get("x") is not None
+                        and target.get("y") is not None
+                    )
+                ):
+                    raise ToolError(
+                        "invalid_request",
+                        f"objective {index} visual {action} needs target.description or x/y",
+                    )
+            if action == "drag":
+                destination = visual.get("to") or {}
+                if not isinstance(destination, dict) or not (
+                    str(destination.get("description") or "").strip()
+                    or (
+                        destination.get("x") is not None
+                        and destination.get("y") is not None
+                    )
+                ):
+                    raise ToolError(
+                        "invalid_request",
+                        f"objective {index} visual drag needs to.description or x/y",
+                    )
+
+        if surface == "launch" and not launch:
+            raise ToolError(
+                "invalid_request",
+                f"objective {index} surface=launch needs launch",
+            )
+        if surface == "visual" and not visual:
+            raise ToolError(
+                "invalid_request",
+                f"objective {index} surface=visual needs visual",
+            )
+        if surface in ("close", "focus") and not (window or launch):
+            raise ToolError(
+                "invalid_request",
+                f"objective {index} surface={surface} needs window or launch",
+            )
+        if surface in ("keyboard", "terminal") and not (input_text or keys):
+            raise ToolError(
+                "invalid_request",
+                f"objective {index} surface={surface} needs input or keys",
+            )
+        if (surface in ("keyboard", "terminal") or input_text or keys) and not window:
+            raise ToolError(
+                "invalid_request",
+                f"objective {index} needs window for text input",
+            )
+
         normalized.append(
             Objective(
                 instruction=instruction,
                 success=success,
                 keywords=[str(value) for value in item.get("keywords") or []],
                 max_steps=max_steps,
+                surface=surface,
+                input=input_text,
+                keys=keys,
+                window=window,
+                launch=launch,
+                visual=visual,
             )
         )
     return normalized
@@ -640,12 +1084,20 @@ def run_goal(
             )
             tree = observation.get("tree") or []
             if observation.get("tree_error"):
-                failed = {
-                    "reason": "observe_failed",
-                    "message": observation["tree_error"],
-                    "objective": objective.instruction,
-                }
-                break
+                # A keyboard, terminal, or visual objective does not need an
+                # accessibility tree. Only an AT-SPI objective fails here.
+                non_atspi = (
+                    objective.surface
+                    in ("keyboard", "terminal", "visual", "launch", "focus", "close")
+                    or bool(objective.input or objective.keys)
+                )
+                if not non_atspi:
+                    failed = {
+                        "reason": "observe_failed",
+                        "message": observation["tree_error"],
+                        "objective": objective.instruction,
+                    }
+                    break
             if _succeeds(app, objective.success, 0):
                 done = True
                 break
@@ -653,11 +1105,23 @@ def run_goal(
             candidates = [
                 candidate
                 for candidate in build_candidates(
-                    tree, bindings, include_wait=no_change and waits < max_waits
+                    tree,
+                    bindings,
+                    include_wait=no_change and waits < max_waits,
+                    surface=objective.surface,
+                    input_text=objective.input,
+                    keys=objective.keys,
+                    window=objective.window,
+                    launch=objective.launch,
+                    visual=objective.visual,
                 )
                 if candidate.key not in blocked
             ]
-            if "scroll" in objective.instruction.lower() and "scroll|down" not in blocked:
+            if (
+                "scroll" in objective.instruction.lower()
+                and objective.surface in ("auto", "atspi")
+                and "scroll|down" not in blocked
+            ):
                 active = observation.get("active") or {}
                 at = active.get("at") or []
                 size = active.get("size") or []
@@ -776,7 +1240,7 @@ def run_goal(
 
             act_started = time.perf_counter()
             try:
-                action_result = ops.act({"app": app, **candidate.args()})
+                action_result = candidate.run(app)
                 error = None
             except ToolError as exc:
                 action_result = None

@@ -252,6 +252,92 @@ def choose_action(
     }
 
 
+def locate_many(
+    descriptions: list[str],
+    image_path: str | None = None,
+    *,
+    window: dict[str, Any] | None = None,
+    min_confidence: float | None = None,
+) -> dict[str, Any]:
+    """Locate several targets in one image request.
+
+    A batch is one model call instead of one per target, which is the difference
+    between a usable keypad sequence and eight round trips. Every box is paired
+    with a Noul presence question; a target below the threshold fails closed.
+    """
+    if not configured():
+        raise ToolError(
+            "backend_unavailable",
+            "Jev is not configured; set TYPESAFE_API_KEY, put typesafe_api_key "
+            "in ~/.config/desktop-mcp/config.json, or set "
+            "TYPESAFE_API_KEY_COMMAND (run desktop-mcp-doctor)",
+        )
+    descriptions = [str(value).strip() for value in descriptions or []]
+    if not descriptions or any(not value for value in descriptions):
+        raise ToolError(
+            "invalid_request", "locate_many requires non-empty descriptions"
+        )
+    if len(descriptions) > 32:
+        raise ToolError(
+            "invalid_request",
+            "locate_many supports at most 32 targets per image",
+        )
+    if not image_path:
+        raise ToolError("invalid_request", "locate_many needs a screenshot")
+    path = Path(image_path)
+    if not path.is_file():
+        raise ToolError("invalid_request", f"screenshot not found: {path}")
+
+    fmt, encoded = _image_part(path)
+    questions: dict[str, Any] = {}
+    for index, description in enumerate(descriptions):
+        questions[f"visible_{index}"] = {
+            "type": "noul",
+            "instructions": f"Is {description} visible in `screen`?",
+        }
+        questions[f"target_{index}"] = {
+            "type": "box",
+            "instructions": f"the {description} in `screen`",
+        }
+    payload = {
+        "model": str(config.get("typesafe_model")),
+        "state": "screen",
+        "assets": {"screen": {"type": "image", "format": fmt, "data_base64": encoded}},
+        "questions": questions,
+    }
+    data = _post(payload, float(config.get("jev_timeout_s")))
+    answers = data.get("answers") or {}
+    threshold = float(
+        config.get("jev_min_confidence")
+        if min_confidence is None
+        else min_confidence
+    )
+    targets = []
+    for index, description in enumerate(descriptions):
+        visible = float((answers.get(f"visible_{index}") or {}).get("noul") or 0.0)
+        box = (answers.get(f"target_{index}") or {}).get("box")
+        if visible < 0.5 or not box:
+            raise ToolError(
+                "target_not_found",
+                f"Jev does not see {description!r} in the window (p={visible:.2f})",
+                {"method": "jev", "index": index, "description": description},
+            )
+        if visible < threshold:
+            raise ToolError(
+                "low_confidence",
+                f"Jev presence confidence {visible:.2f} for {description!r} "
+                f"is below {threshold:.2f}",
+                {"method": "jev", "index": index, "description": description},
+            )
+        targets.append({"description": description, "box": box, "confidence": visible})
+    return {
+        "targets": targets,
+        "window": window,
+        "model": data.get("model"),
+        "usage": data.get("usage") or {},
+    }
+
+
 def find(
     description: str,
     image_path: str | None = None,

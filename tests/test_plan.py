@@ -132,6 +132,25 @@ def test_assert_value_checks_slider(monkeypatch):
     assert result["value"] == 75.0
 
 
+def test_assert_text_defaults_to_the_step_app(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        plan.terminals,
+        "text",
+        lambda selector=None, lines=None: seen.append(selector)
+        or {"text": "result 161046\n", "backend": "stub"},
+    )
+    result = plan.assert_condition(
+        {
+            "app": "58",
+            "condition": {"kind": "text", "value": "161046"},
+            "timeout_ms": 10,
+        }
+    )
+    assert result["matched"] is True
+    assert seen == ["58"]
+
+
 def test_assert_timeout_is_structured(monkeypatch):
     monkeypatch.setattr(plan.atspi, "tree", lambda *args, **kwargs: [])
     with pytest.raises(ToolError) as excinfo:

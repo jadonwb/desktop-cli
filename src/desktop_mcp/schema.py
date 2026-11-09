@@ -9,6 +9,7 @@ ACTIONS = (
     "type",
     "key",
     "scroll",
+    "hover",
     "focus",
     "close",
     "launch",
@@ -57,7 +58,7 @@ SUCCESS_SCHEMA = {
         "Use tree/window/value/text; it must be page-specific."
     ),
     "properties": {
-        "kind": {"type": "string", "enum": ["tree", "window", "value", "text"]},
+        "kind": {"type": "string", "enum": ["tree", "window", "value", "text", "visual"]},
         "role": {"type": "string", "description": "AT-SPI role, e.g. button, label, text."},
         "name": {"type": "string", "description": "Accessible name or label."},
         "value": {"type": "string", "description": "Tree name/value or terminal text to match."},
@@ -73,8 +74,54 @@ SUCCESS_SCHEMA = {
         "max": {"type": "number"},
         "tolerance": {"type": "number"},
         "text_equals": {"type": "string"},
+        "question": {
+            "type": "string",
+            "description": "For kind=visual: a yes/no question about the screenshot.",
+        },
+        "min_probability": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.7,
+            "description": "For kind=visual: Noul probability required to pass.",
+        },
     },
     "required": ["kind"],
+    "additionalProperties": False,
+}
+
+VISUAL_POINT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "description": {"type": "string"},
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+    },
+    "additionalProperties": False,
+}
+
+VISUAL_SCHEMA = {
+    "type": "object",
+    "description": "A visual action resolved from a description or coordinates.",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": ["click", "type", "drag", "scroll", "hover", "key", "click_sequence"],
+        },
+        "target": VISUAL_POINT_SCHEMA,
+        "to": VISUAL_POINT_SCHEMA,
+        "targets": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "For click_sequence: descriptions located in one image request.",
+        },
+        "text": {"type": "string"},
+        "key": {"type": "string"},
+        "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+        "amount": {"type": "integer", "minimum": 1},
+        "duration_ms": {"type": "integer", "minimum": 0},
+    },
+    "required": ["action"],
     "additionalProperties": False,
 }
 
@@ -86,6 +133,50 @@ OBJECTIVE_SCHEMA = {
         "success": SUCCESS_SCHEMA,
         "keywords": {"type": "array", "items": {"type": "string"}},
         "max_steps": {"type": "integer", "minimum": 1, "default": 8},
+        "surface": {
+            "type": "string",
+            "enum": [
+                "auto",
+                "atspi",
+                "keyboard",
+                "terminal",
+                "visual",
+                "launch",
+                "focus",
+                "close",
+            ],
+            "default": "auto",
+            "description": "Where the action comes from; keyboard/terminal need input or keys.",
+        },
+        "launch": {
+            "description": "For surface=launch: an app name or {app, args}.",
+            "oneOf": [
+                {"type": "string"},
+                {
+                    "type": "object",
+                    "properties": {
+                        "app": {"type": "string"},
+                        "args": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["app"],
+                    "additionalProperties": False,
+                },
+            ],
+        },
+        "input": {
+            "type": "string",
+            "description": "Text to type for surface=keyboard or terminal.",
+        },
+        "keys": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Keys to press after input, e.g. [\"Return\"].",
+        },
+        "window": {
+            "type": "string",
+            "description": "Window class/title/address to focus for keyboard or terminal input.",
+        },
+        "visual": VISUAL_SCHEMA,
     },
     "required": ["instruction", "success"],
     "additionalProperties": False,

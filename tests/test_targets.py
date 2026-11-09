@@ -3,6 +3,23 @@ from desktop_mcp.errors import ToolError
 from desktop_mcp.ops import _box_center, _info_point
 
 
+def test_app_enumeration_skips_null_children(monkeypatch):
+    class App:
+        def get_name(self):
+            return "omacalc"
+
+    class Desktop:
+        def get_child_count(self):
+            return 2
+
+        def get_child_at_index(self, index):
+            return None if index == 0 else App()
+
+    monkeypatch.setattr(atspi, "_desktop", lambda: Desktop())
+    assert atspi.apps() == ["omacalc"]
+    assert atspi._app("omacalc").get_name() == "omacalc"
+
+
 def test_named_search_ignores_unnamed_nodes():
     unnamed = {"role": "panel", "name": "", "actions": [], "states": []}
     assert atspi._score(unnamed, None, "the purple quantum widget") < 0

@@ -28,6 +28,20 @@ def test_one_flat_tool_schema():
     assert "goal" in DESKTOP_SCHEMA["properties"]["op"]["enum"]
 
 
+def test_goal_objective_supports_keyboard_and_visual():
+    objective = DESKTOP_SCHEMA["properties"]["objectives"]["items"]
+    assert {"surface", "input", "keys", "window", "launch", "visual"} <= set(
+        objective["properties"]
+    )
+    assert "app" in objective["properties"]["launch"]["oneOf"][1]["required"]
+    assert "click_sequence" in objective["properties"]["visual"]["properties"]["action"][
+        "enum"
+    ]
+    success = objective["properties"]["success"]
+    assert "visual" in success["properties"]["kind"]["enum"]
+    assert {"question", "min_probability"} <= set(success["properties"])
+
+
 def test_target_prefers_semantic_fields():
     target = DESKTOP_SCHEMA["properties"]["target"]["properties"]
     for key in ("id", "role", "name", "description", "x", "y"):

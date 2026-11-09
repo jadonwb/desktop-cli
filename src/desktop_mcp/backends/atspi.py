@@ -64,6 +64,9 @@ def apps() -> list[str]:
     names = []
     for i in range(desktop.get_child_count()):
         app = desktop.get_child_at_index(i)
+        if app is None:
+            # An application can exit between get_child_count and the lookup.
+            continue
         names.append(app.get_name() or "")
     return names
 
@@ -74,6 +77,8 @@ def _app(name: str):
     candidates = []
     for i in range(desktop.get_child_count()):
         app = desktop.get_child_at_index(i)
+        if app is None:
+            continue
         current = (app.get_name() or "").lower()
         if not current:
             continue
