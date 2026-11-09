@@ -12,6 +12,7 @@ ACTIONS = (
     "launch",
     "touch",
     "drag",
+    "rpc",
 )
 
 TARGET_SCHEMA = {
@@ -37,6 +38,7 @@ CONDITION_SCHEMA = {
         "title": {"type": "string"},
         "state": {"type": "string", "enum": ["exists", "focused", "gone"]},
         "app": {"type": "string"},
+        "role": {"type": "string"},
         "value": {"type": "string"},
     },
     "required": ["kind"],
@@ -66,9 +68,17 @@ DESKTOP_SCHEMA = {
         },
         "action": {"type": "string", "enum": list(ACTIONS)},
         "target": TARGET_SCHEMA,
+        "to": {
+            **TARGET_SCHEMA,
+            "description": "Destination for op=act action=drag. Use x and y.",
+        },
         "text": {"type": "string"},
-        "key": {"type": "string", "description": "libxkbcommon key name, e.g. Return, Escape, Tab."},
+        "key": {"type": "string", "description": "libxkbcommon key name, e.g. Return, Escape, Tab. Use + for modifiers: ctrl+shift+t."},
         "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+        "amount": {"type": "integer", "minimum": 1, "default": 3, "description": "Scroll steps."},
+        "duration_ms": {"type": "integer", "minimum": 0, "default": 250, "description": "Drag duration."},
+        "server": {"type": "string", "description": "Neovim server socket for action=rpc; defaults to the newest session."},
+        "expression": {"type": "string", "description": "Vim expression for action=rpc, e.g. g:colors_name."},
         "condition": CONDITION_SCHEMA,
         "timeout_ms": {"type": "integer", "minimum": 0, "default": 5000},
         "max_depth": {

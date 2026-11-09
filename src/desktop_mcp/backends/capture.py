@@ -1,4 +1,9 @@
-"""Screenshot capture through grim."""
+"""Screenshot capture through grim.
+
+Window capture uses the compositor's region geometry instead of grim's
+toplevel-capture mode. ``grim -T`` segfaults intermittently on this Hyprland
+build, and a compositor crash notification is worse than a clear error.
+"""
 
 from __future__ import annotations
 
@@ -13,33 +18,96 @@ from . import hyprland
 OUT_DIR = Path("/tmp/desktop-mcp")
 
 
-def _run(args: list[str], timeout: float = 5.0) -> str:
+def _run(args: list[str], timeout: float = 5.0) -> None:
     try:
-        return subprocess.check_output(args, text=True, timeout=timeout, stderr=subprocess.PIPE)
+        subprocess.run(
+            args,
+            check=True,
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
     except FileNotFoundError as exc:
         raise ToolError("backend_unavailable", "grim is not installed") from exc
     except subprocess.CalledProcessError as exc:
-        raise ToolError("backend_error", exc.stderr.strip() or "grim failed") from exc
+        message = exc.stderr.decode(errors="replace").strip() or "grim failed"
+        raise ToolError("backend_error", message) from exc
 
 
 def _path(name: str) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    return OUT_DIR / f"{stamp}-{name}.png"
+    unique = time.time_ns() % 1_000_000
+    safe = "".join(ch if ch.isalnum() or ch in "-._" else "_" for ch in name)[:40]
+    return OUT_DIR / f"{stamp}-{unique}-{safe}.png"
 
 
-def window(selector: str) -> dict[str, Any]:
-    window = hyprland.match_window(selector)
-    stable_id = window.get("stableId")
-    if not stable_id:
-        raise ToolError("backend_error", "window has no stableId", {"window": hyprland.summary(window)})
+def _workspace_id(window: dict[str, Any]) -> int | None:
+    workspace = window.get("workspace")
+    if isinstance(workspace, dict):
+        value = workspace.get("id")
+    else:
+        value = workspace
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _visible_on_active_workspace(window: dict[str, Any]) -> bool:
+    if window.get("hidden"):
+        return False
+    window_workspace = _workspace_id(window)
+    if window_workspace is None:
+        return True
+    active = hyprland.active_workspace()
+    return window_workspace == int(active.get("id", -1))
+
+
+def capture_window(window: dict[str, Any]) -> dict[str, Any]:
+    if not _visible_on_active_workspace(window):
+        raise ToolError(
+            "window_not_visible",
+            "window is not on the active workspace; focus it before capturing",
+            {"window": hyprland.summary(window)},
+        )
+
+    at = window.get("at")
+    size = window.get("size")
+    if not (
+        isinstance(at, list)
+        and isinstance(size, list)
+        and len(at) >= 2
+        and len(size) >= 2
+    ):
+        raise ToolError(
+            "backend_error",
+            "window geometry is unavailable",
+            {"window": hyprland.summary(window)},
+        )
+
+    x, y = int(at[0]), int(at[1])
+    width, height = int(size[0]), int(size[1])
+    if width <= 0 or height <= 0:
+        raise ToolError(
+            "backend_error",
+            "window has no drawable size",
+            {"window": hyprland.summary(window)},
+        )
+
     path = _path(str(window.get("class") or "window"))
-    _run(["grim", "-T", str(stable_id), str(path)])
+    _run(["grim", "-g", f"{x},{y} {width}x{height}", str(path)])
     return {
         "path": str(path),
         "window": hyprland.summary(window),
-        "method": "grim -T",
+        "region": {"x": x, "y": y, "width": width, "height": height},
+        "method": "grim -g",
     }
+
+
+def window(selector: str) -> dict[str, Any]:
+    return capture_window(hyprland.match_window(selector))
 
 
 def region(region: dict[str, int]) -> dict[str, Any]:

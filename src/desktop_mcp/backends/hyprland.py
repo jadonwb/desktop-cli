@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shlex
 import subprocess
 import time
 from typing import Any
@@ -31,6 +30,10 @@ def active() -> dict[str, Any] | None:
 
 def layers() -> dict[str, Any]:
     return json.loads(_run(["hyprctl", "-j", "layers"]))
+
+
+def active_workspace() -> dict[str, Any]:
+    return json.loads(_run(["hyprctl", "-j", "activeworkspace"]))
 
 
 def _matches(window: dict[str, Any], selector: str) -> bool:
@@ -80,22 +83,76 @@ def window_id(window: dict[str, Any]) -> str:
 def focus(selector: str) -> dict[str, Any]:
     window = match_window(selector)
     address = window_id(window)
-    _run(["hyprctl", "dispatch", "focuswindow", f"address:{address}"])
-    return {"window": _summary(window), "method": "hyprctl"}
+    try:
+        _run(["hyprctl", "dispatch", f'hl.dsp.focus({{window="address:{address}"}})'])
+        method = "hyprctl lua"
+    except ToolError:
+        _run(["hyprctl", "dispatch", "focuswindow", f"address:{address}"])
+        method = "hyprctl focuswindow"
+    return {"window": _summary(window), "method": method}
 
 
 def close(selector: str) -> dict[str, Any]:
     window = match_window(selector)
     address = window_id(window)
-    _run(["hyprctl", "dispatch", "closewindow", f"address:{address}"])
-    return {"window": _summary(window), "method": "hyprctl"}
+    try:
+        _run(["hyprctl", "dispatch", f'hl.dsp.window.close({{window="address:{address}"}})'])
+        method = "hyprctl lua"
+    except ToolError:
+        _run(["hyprctl", "dispatch", "closewindow", f"address:{address}"])
+        method = "hyprctl closewindow"
+    return {"window": _summary(window), "method": method}
 
 
 def launch(argv: list[str]) -> dict[str, Any]:
+    """Start a program with an argv list. No shell, no parsing.
+
+    The child is detached into its own session and reparented when this server
+    exits. Reap finished children on each launch so long sessions do not
+    accumulate zombies.
+    """
     if not argv:
         raise ToolError("invalid_request", "launch requires args")
-    _run(["hyprctl", "dispatch", "exec", shlex.join(argv)])
-    return {"argv": argv, "method": "hyprctl"}
+
+    _reap()
+    try:
+        child = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except FileNotFoundError as exc:
+        raise ToolError("backend_unavailable", f"{argv[0]} is not installed") from exc
+    except OSError as exc:
+        raise ToolError("backend_error", f"failed to launch {argv[0]}: {exc}") from exc
+
+    _CHILDREN.append(child)
+    return {"argv": argv, "pid": child.pid, "method": "spawn"}
+
+
+_CHILDREN: list[subprocess.Popen] = []
+
+
+def _reap() -> None:
+    for child in list(_CHILDREN):
+        if child.poll() is not None:
+            _CHILDREN.remove(child)
+
+
+def move_cursor(x: int, y: int) -> dict[str, Any]:
+    """Warp the pointer to absolute layout coordinates."""
+    lua = f"hl.dsp.cursor.move({{x={int(x)}, y={int(y)}}})"
+    try:
+        _run(["hyprctl", "dispatch", lua])
+        method = "hyprctl lua"
+    except ToolError:
+        # Hyprland before the Lua dispatcher rewrite.
+        _run(["hyprctl", "dispatch", "movecursor", str(int(x)), str(int(y))])
+        method = "hyprctl movecursor"
+    return {"method": method, "x": int(x), "y": int(y)}
 
 
 def wait_window(condition: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:

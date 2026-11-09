@@ -1,7 +1,14 @@
-"""AT-SPI accessibility tree and actions."""
+"""AT-SPI accessibility tree and actions.
+
+AT-SPI is the native equivalent of a DOM for GTK and (with
+``QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1``) Qt applications. It gives named roles,
+states, and invokable actions without pointer injection or screenshots.
+"""
 
 from __future__ import annotations
 
+import re
+import time
 from typing import Any, Iterator
 
 from ..errors import ToolError
@@ -17,6 +24,22 @@ except Exception:  # system bindings are optional at import time
     Atspi = None  # type: ignore
     AVAILABLE = False
 
+_STOPWORDS = {
+    "a",
+    "an",
+    "the",
+    "in",
+    "on",
+    "of",
+    "to",
+    "for",
+    "with",
+    "this",
+    "that",
+    "please",
+    "click",
+}
+
 
 def available() -> bool:
     return AVAILABLE
@@ -26,7 +49,8 @@ def _require() -> None:
     if not AVAILABLE:
         raise ToolError(
             "backend_unavailable",
-            "Atspi GI bindings are unavailable; use system PyGObject",
+            "Atspi GI bindings are unavailable; install python-gobject and run "
+            "the server in a venv with --system-site-packages",
         )
 
 
@@ -47,12 +71,23 @@ def apps() -> list[str]:
 def _app(name: str):
     desktop = _desktop()
     target = name.lower()
+    candidates = []
     for i in range(desktop.get_child_count()):
         app = desktop.get_child_at_index(i)
         current = (app.get_name() or "").lower()
-        if target == current or target in current:
+        if not current:
+            continue
+        if target == current:
             return app
-    raise ToolError("app_not_found", f"no AT-SPI application matches {name!r}", {"apps": apps()})
+        if target in current or current in target:
+            candidates.append(app)
+    if candidates:
+        return candidates[0]
+    raise ToolError(
+        "app_not_found",
+        f"no AT-SPI application matches {name!r}",
+        {"apps": apps()},
+    )
 
 
 def _actions(node) -> list[str]:
@@ -66,10 +101,25 @@ def _actions(node) -> list[str]:
 
 
 def _states(node) -> list[str]:
-    wanted = ("visible", "showing", "enabled", "focusable", "focused", "sensitive", "checked", "pressed")
+    wanted = (
+        "visible",
+        "showing",
+        "enabled",
+        "focusable",
+        "focused",
+        "sensitive",
+        "checked",
+        "pressed",
+        "selected",
+        "editable",
+    )
     try:
         state_set = node.get_state_set()
-        return [name for name in wanted if state_set.contains(getattr(Atspi.StateType, name.upper()))]
+        return [
+            name
+            for name in wanted
+            if state_set.contains(getattr(Atspi.StateType, name.upper()))
+        ]
     except Exception:
         return []
 
@@ -84,21 +134,62 @@ def _info(node, node_id: str) -> dict[str, Any]:
     }
 
 
-def _walk(node, prefix: str = "", depth: int = 0, max_depth: int = 6) -> Iterator[tuple[Any, dict[str, Any]]]:
-    if depth > max_depth:
+def _bounds(node) -> list[int] | None:
+    try:
+        component = node.get_component_iface()
+        if not component:
+            return None
+        extents = component.get_extents(Atspi.CoordType.SCREEN)
+        if extents.width <= 0 or extents.height <= 0:
+            return None
+        return [extents.x, extents.y, extents.width, extents.height]
+    except Exception:
+        return None
+
+
+def _with_bounds(node, info: dict[str, Any]) -> dict[str, Any]:
+    result = dict(info)
+    bounds = _bounds(node)
+    if bounds:
+        result["bounds"] = bounds
+    return result
+
+
+def _walk(
+    node,
+    prefix: str = "",
+    depth: int = 0,
+    max_depth: int = 6,
+    limit: int = 4000,
+    counter: list[int] | None = None,
+) -> Iterator[tuple[Any, dict[str, Any]]]:
+    if depth > max_depth or (counter is not None and counter[0] >= limit):
         return
+    if counter is not None:
+        counter[0] += 1
+
     info = _info(node, prefix or "0")
     if prefix and (info["role"] != "panel" or info["name"]):
         yield node, info
-    for i in range(node.get_child_count()):
-        child = node.get_child_at_index(i)
+
+    try:
+        count = node.get_child_count()
+    except Exception:
+        count = 0
+    for i in range(count):
+        if counter is not None and counter[0] >= limit:
+            return
+        try:
+            child = node.get_child_at_index(i)
+        except Exception:
+            continue
         child_prefix = f"{prefix}/{i}" if prefix else str(i)
-        yield from _walk(child, child_prefix, depth + 1, max_depth)
+        yield from _walk(child, child_prefix, depth + 1, max_depth, limit, counter)
 
 
-def tree(app_name: str, max_depth: int = 6) -> list[dict[str, Any]]:
+def tree(app_name: str, max_depth: int = 6, limit: int = 4000) -> list[dict[str, Any]]:
     app = _app(app_name)
-    return [info for _, info in _walk(app, max_depth=max_depth)]
+    return [info for _, info in _walk(app, max_depth=max_depth, counter=[0], limit=limit)]
 
 
 def _node_by_path(app, path: str):
@@ -110,41 +201,126 @@ def _node_by_path(app, path: str):
     return node
 
 
+def _score(info: dict[str, Any], role: str | None, name: str | None) -> float:
+    score = 0.0
+    if role:
+        if role.lower() == info["role"].lower():
+            score += 3.0
+        elif role.lower() in info["role"].lower():
+            score += 1.0
+        else:
+            return -1.0
+    if name:
+        wanted = name.lower()
+        current = info["name"].lower()
+        if not current:
+            return -1.0
+        if wanted == current:
+            score += 4.0
+        elif wanted in current or current in wanted:
+            score += 2.0
+        else:
+            return -1.0
+    if info["actions"]:
+        score += 0.5
+    return score
+
+
 def find(
     app_name: str,
     *,
     role: str | None = None,
     name: str | None = None,
     node_id: str | None = None,
+    max_depth: int = 6,
 ) -> tuple[Any, dict[str, Any]]:
     app = _app(app_name)
+    if not node_id and not role and not name:
+        raise ToolError(
+            "invalid_request",
+            "AT-SPI find requires id, role, or name",
+        )
     if node_id:
         try:
             node = _node_by_path(app, node_id)
-            return node, _info(node, node_id)
+            info = _info(node, node_id)
+            if not info["role"]:
+                raise ValueError("empty node")
+            return node, _with_bounds(node, info)
         except Exception as exc:
-            raise ToolError("stale_target", f"id {node_id!r} no longer resolves") from exc
+            raise ToolError(
+                "stale_target",
+                f"id {node_id!r} no longer resolves; call observe again",
+            ) from exc
 
-    wanted_role = role.lower() if role else None
-    wanted_name = name.lower() if name else None
+    best: tuple[float, Any, dict[str, Any]] | None = None
+    for node, info in _walk(app, max_depth=max_depth, counter=[0]):
+        score = _score(info, role, name)
+        if score >= 0 and (best is None or score > best[0]):
+            best = (score, node, info)
 
-    for node, info in _walk(app):
-        role_ok = wanted_role is None or wanted_role in info["role"].lower()
-        name_ok = wanted_name is None or wanted_name in info["name"].lower()
-        if role_ok and name_ok:
-            return node, info
+    if best:
+        return best[1], _with_bounds(best[1], best[2])
 
     raise ToolError(
         "target_not_found",
         f"no AT-SPI node in {app_name!r} matches role={role!r} name={name!r}",
-        {"tree": tree(app_name, max_depth=3)},
+        {"tree": tree(app_name, max_depth=min(max_depth, 3)), "apps": apps()},
     )
 
 
-def click(app_name: str, *, role: str | None = None, name: str | None = None, node_id: str | None = None) -> dict[str, Any]:
+def _tokens(value: str) -> list[str]:
+    return [
+        token
+        for token in re.split(r"[^a-z0-9]+", value.lower())
+        if token and token not in _STOPWORDS
+    ]
+
+
+def describe(
+    app_name: str, description: str, *, max_depth: int = 6
+) -> tuple[Any, dict[str, Any], float]:
+    """Resolve a natural-language description against the accessibility tree."""
+    wanted = _tokens(description)
+    if not wanted:
+        raise ToolError("invalid_request", "description has no searchable words")
+
+    app = _app(app_name)
+    best: tuple[float, Any, dict[str, Any]] | None = None
+    for node, info in _walk(app, max_depth=max_depth, counter=[0]):
+        haystack = f"{info['role']} {info['name']}".lower()
+        hits = sum(1 for token in wanted if token in haystack)
+        if not hits:
+            continue
+        score = hits / len(wanted)
+        if info["name"]:
+            score += 0.15
+        if info["actions"]:
+            score += 0.1
+        if best is None or score > best[0]:
+            best = (score, node, info)
+
+    if best is None or best[0] < 0.5:
+        raise ToolError(
+            "target_not_found",
+            f"no AT-SPI node in {app_name!r} matches {description!r}",
+        )
+    return best[1], _with_bounds(best[1], best[2]), min(1.0, best[0])
+
+
+def click(
+    app_name: str,
+    *,
+    role: str | None = None,
+    name: str | None = None,
+    node_id: str | None = None,
+) -> dict[str, Any]:
     node, info = find(app_name, role=role, name=name, node_id=node_id)
     actions = info.get("actions", [])
-    chosen = next((action for action in ("click", "press", "activate") if action in actions), None)
+    chosen = next(
+        (action for action in ("click", "press", "activate") if action in actions),
+        None,
+    )
     if not chosen:
         raise ToolError(
             "action_not_supported",
@@ -152,21 +328,36 @@ def click(app_name: str, *, role: str | None = None, name: str | None = None, no
             {"target": info},
         )
     iface = node.get_action_iface()
-    iface.do_action(actions.index(chosen))
+    if not iface.do_action(actions.index(chosen)):
+        raise ToolError("action_failed", "AT-SPI reported the action failed", {"target": info})
     return {"target": info, "method": "atspi", "action": chosen}
 
 
-def focus(app_name: str, *, role: str | None = None, name: str | None = None, node_id: str | None = None) -> dict[str, Any]:
+def focus(
+    app_name: str,
+    *,
+    role: str | None = None,
+    name: str | None = None,
+    node_id: str | None = None,
+) -> dict[str, Any]:
     node, info = find(app_name, role=role, name=name, node_id=node_id)
     try:
         iface = node.get_component_iface()
-        iface.grab_focus()
+        if not iface.grab_focus():
+            raise RuntimeError("grab_focus returned false")
     except Exception as exc:
         raise ToolError("action_not_supported", "node cannot take focus", {"target": info}) from exc
     return {"target": info, "method": "atspi"}
 
 
-def set_text(app_name: str, value: str, *, role: str | None = None, name: str | None = None, node_id: str | None = None) -> dict[str, Any]:
+def set_text(
+    app_name: str,
+    value: str,
+    *,
+    role: str | None = None,
+    name: str | None = None,
+    node_id: str | None = None,
+) -> dict[str, Any]:
     node, info = find(app_name, role=role, name=name, node_id=node_id)
     try:
         iface = node.get_editable_text_iface()
@@ -178,3 +369,34 @@ def set_text(app_name: str, value: str, *, role: str | None = None, name: str | 
             {"target": info},
         ) from exc
     return {"target": info, "method": "atspi", "text": value}
+
+
+def wait(
+    app_name: str,
+    *,
+    role: str | None = None,
+    name: str | None = None,
+    timeout_ms: int = 5000,
+    interval_ms: int = 100,
+) -> dict[str, Any]:
+    started = time.monotonic()
+    deadline = started + timeout_ms / 1000
+    last_error: ToolError | None = None
+    while time.monotonic() < deadline:
+        try:
+            _, info = find(app_name, role=role, name=name)
+            return {
+                "matched": True,
+                "elapsed_ms": int((time.monotonic() - started) * 1000),
+                "target": info,
+            }
+        except ToolError as exc:
+            last_error = exc
+        time.sleep(interval_ms / 1000)
+
+    raise ToolError(
+        "timeout",
+        f"no AT-SPI node in {app_name!r} matched role={role!r} name={name!r} "
+        f"within {timeout_ms} ms",
+        {"last_error": last_error.message if last_error else ""},
+    )
