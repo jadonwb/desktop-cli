@@ -96,6 +96,19 @@ def test_run_checks_fails_on_a_required_check(monkeypatch):
     assert result["summary"]["failed"] == 1
 
 
+def test_run_checks_initializes_session_env_before_hyprland(monkeypatch):
+    _stub_checks(monkeypatch)
+    calls = []
+    monkeypatch.setattr(doctor, "ensure_session_env", lambda: calls.append("env"))
+    monkeypatch.setattr(
+        doctor,
+        "_hyprland",
+        lambda: calls.append("hyprland") or doctor._check("hyprland", True),
+    )
+    doctor.run_checks(session=True)
+    assert calls == ["env", "hyprland"]
+
+
 def test_run_checks_no_session_skips_live_checks(monkeypatch):
     _stub_checks(monkeypatch)
     calls = []

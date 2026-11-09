@@ -24,6 +24,7 @@ import sys
 from typing import Any
 
 from . import __version__, config
+from .env import ensure_session_env
 
 PASS = "pass"
 WARN = "warn"
@@ -286,8 +287,6 @@ def _ydotool_daemon() -> dict[str, Any]:
 
 
 def _session() -> list[dict[str, Any]]:
-    from .env import ensure_session_env
-
     ensure_session_env()
     checks = []
     for name in (
@@ -377,6 +376,10 @@ def _image_support() -> dict[str, Any]:
 
 
 def run_checks(*, session: bool = True) -> dict[str, Any]:
+    # Discover the Hyprland/Wayland/DBus session before hyprctl and AT-SPI run.
+    # Over SSH the environment is not inherited, so this must happen first.
+    if session:
+        ensure_session_env()
     checks: list[dict[str, Any]] = [
         _python_version(),
         _module("mcp", fix="uv sync"),
