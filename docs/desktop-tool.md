@@ -221,6 +221,7 @@ Result:
 
 Nested batches are rejected. Use one batch per screen or per decision point;
 send a fresh `observe` when the page changes in a way the model cannot predict.
+An `app` or `window` on the batch itself is inherited by steps that omit it.
 
 ## Targets
 

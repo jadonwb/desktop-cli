@@ -72,6 +72,14 @@ def test_batch_requires_steps():
     assert exc.value.reason == "invalid_request"
 
 
+def test_batch_inherits_app(monkeypatch):
+    seen = []
+    monkeypatch.setitem(ops._HANDLERS, "observe", lambda step: seen.append(step["app"]) or {"ok": True})
+    result = run({"op": "batch", "app": "ui_workbench.py", "steps": [{"op": "observe"}]})
+    assert result["ok"] is True
+    assert seen == ["ui_workbench.py"]
+
+
 def test_schema_exposes_batch_and_limits():
     assert "batch" in OPS
     properties = DESKTOP_SCHEMA["properties"]

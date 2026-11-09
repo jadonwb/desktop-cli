@@ -488,7 +488,10 @@ Credentials are already portable: the MCP `environment` block or
 - One tool, one schema. Backend selection is not the model's problem.
 - Semantic targets first: role/name/id. Coordinates and visual grounding are
   fallbacks.
-- `observe` is cheap: `hyprctl` is milliseconds; AT-SPI is local D-Bus.
+- `observe` is cheap: `hyprctl` is milliseconds; AT-SPI is local D-Bus. Trees
+  are visible-only and capped at `max_nodes`.
+- `batch` runs a short plan in one call, so the model pays for decisions rather
+  than one round trip per click.
 - Screenshots are for visual assertions and missing widgets, not navigation.
 - Jev is called only by `find`/the description path of `act`, never exposed as a
   second tool. Every Box question is paired with a Noul presence question.

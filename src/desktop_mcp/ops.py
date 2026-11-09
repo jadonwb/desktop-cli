@@ -656,30 +656,34 @@ async def _batch(args: dict[str, Any]) -> dict[str, Any]:
     for index, step in enumerate(steps):
         if not isinstance(step, dict):
             raise ToolError("invalid_request", f"step {index} is not an object")
-        if step.get("op") == "batch":
+        merged = dict(step)
+        for key in ("app", "window"):
+            if key not in merged and args.get(key):
+                merged[key] = args[key]
+        if merged.get("op") == "batch":
             raise ToolError("invalid_request", "batch cannot contain another batch")
-        if step.get("op") not in OPS:
+        if merged.get("op") not in OPS:
             results.append(
                 {
                     "index": index,
                     "ok": False,
-                    "op": step.get("op"),
+                    "op": merged.get("op"),
                     "reason": "invalid_request",
-                    "message": f"unknown op {step.get('op')!r}",
+                    "message": f"unknown op {merged.get('op')!r}",
                 }
             )
             failed_at = index
             break
 
         try:
-            result = await dispatch(step)
+            result = await dispatch(merged)
         except ToolError as exc:
             results.append(
                 {
                     "index": index,
                     "ok": False,
-                    "op": step.get("op"),
-                    "action": step.get("action"),
+                    "op": merged.get("op"),
+                    "action": merged.get("action"),
                     "reason": exc.reason,
                     "message": exc.message,
                     **exc.data,
@@ -692,14 +696,14 @@ async def _batch(args: dict[str, Any]) -> dict[str, Any]:
             {
                 "index": index,
                 "ok": True,
-                "op": step.get("op"),
-                "action": step.get("action"),
+                "op": merged.get("op"),
+                "action": merged.get("action"),
                 "data": result.get("data"),
                 "meta": result.get("meta"),
             }
         )
         # Let GTK/Qt process the action before the next step searches the tree.
-        if step.get("op") == "act":
+        if merged.get("op") == "act":
             await asyncio.sleep(0.05)
 
     elapsed = int((time.perf_counter() - started) * 1000)
