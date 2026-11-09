@@ -1,0 +1,30 @@
+from desktop_mcp.schema import ACTIONS, DESKTOP_SCHEMA, OPS
+
+
+def test_one_flat_tool_schema():
+    assert DESKTOP_SCHEMA["type"] == "object"
+    assert DESKTOP_SCHEMA["required"] == ["op"]
+    assert set(DESKTOP_SCHEMA["properties"]["op"]["enum"]) == set(OPS)
+    assert set(DESKTOP_SCHEMA["properties"]["action"]["enum"]) == set(ACTIONS)
+    assert "target" in DESKTOP_SCHEMA["properties"]
+    assert "condition" in DESKTOP_SCHEMA["properties"]
+
+
+def test_target_prefers_semantic_fields():
+    target = DESKTOP_SCHEMA["properties"]["target"]["properties"]
+    for key in ("id", "role", "name", "description", "x", "y"):
+        assert key in target
+
+
+def test_examples_are_valid_shapes():
+    examples = [
+        {"op": "observe", "include": ["windows", "tree"], "app": "zenity"},
+        {"op": "act", "action": "click", "target": {"role": "button", "name": "OK"}},
+        {"op": "act", "action": "type", "target": {"role": "textbox", "name": "Search"}, "text": "hello"},
+        {"op": "wait", "condition": {"kind": "window", "title": "Settings"}},
+        {"op": "find", "target": {"description": "the Theme dropdown"}},
+        {"op": "screenshot", "window": "ai.opencode.desktop"},
+    ]
+    for request in examples:
+        assert request["op"] in OPS
+        assert set(request).issubset(DESKTOP_SCHEMA["properties"])

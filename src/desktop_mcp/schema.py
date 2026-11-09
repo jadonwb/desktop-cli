@@ -1,0 +1,99 @@
+"""The public schema for the one `desktop` MCP tool."""
+
+OPS = ("observe", "act", "wait", "screenshot", "find")
+
+ACTIONS = (
+    "click",
+    "type",
+    "key",
+    "scroll",
+    "focus",
+    "close",
+    "launch",
+    "touch",
+    "drag",
+)
+
+TARGET_SCHEMA = {
+    "type": "object",
+    "description": "What to act on. Prefer role+name; use description only when the tree has no match.",
+    "properties": {
+        "id": {"type": "string", "description": "Tree id from the last observe call."},
+        "role": {"type": "string", "description": "AT-SPI role, e.g. button, textbox, combobox."},
+        "name": {"type": "string", "description": "Accessible name or visible text."},
+        "description": {"type": "string", "description": "Natural-language description for visual fallback."},
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+    },
+    "additionalProperties": False,
+}
+
+CONDITION_SCHEMA = {
+    "type": "object",
+    "description": "What to wait for.",
+    "properties": {
+        "kind": {"type": "string", "enum": ["window", "tree", "text", "idle"]},
+        "class": {"type": "string"},
+        "title": {"type": "string"},
+        "state": {"type": "string", "enum": ["exists", "focused", "gone"]},
+        "app": {"type": "string"},
+        "value": {"type": "string"},
+    },
+    "required": ["kind"],
+    "additionalProperties": False,
+}
+
+DESKTOP_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "op": {
+            "type": "string",
+            "enum": list(OPS),
+            "description": "observe first; act with semantic targets; wait for state; find only when the tree lacks the target.",
+        },
+        "app": {
+            "type": "string",
+            "description": "Application name/class, e.g. zenity, nautilus, foot.",
+        },
+        "window": {
+            "type": "string",
+            "description": "Window class, title, or Hyprland address.",
+        },
+        "include": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["windows", "tree", "text", "screenshot"]},
+            "description": "Extra data for observe; defaults to windows.",
+        },
+        "action": {"type": "string", "enum": list(ACTIONS)},
+        "target": TARGET_SCHEMA,
+        "text": {"type": "string"},
+        "key": {"type": "string", "description": "libxkbcommon key name, e.g. Return, Escape, Tab."},
+        "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+        "condition": CONDITION_SCHEMA,
+        "timeout_ms": {"type": "integer", "minimum": 0, "default": 5000},
+        "max_depth": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 6,
+            "description": "Maximum AT-SPI tree depth for observe/find.",
+        },
+        "args": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Arguments for op=act action=launch. No shell.",
+        },
+        "region": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+            },
+            "required": ["x", "y", "width", "height"],
+            "additionalProperties": False,
+        },
+    },
+    "required": ["op"],
+    "additionalProperties": False,
+}
