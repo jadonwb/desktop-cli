@@ -177,6 +177,7 @@ def _walk(
     max_depth: int = 6,
     limit: int = 4000,
     counter: list[int] | None = None,
+    visible_only: bool = False,
 ) -> Iterator[tuple[Any, dict[str, Any]]]:
     if depth > max_depth or (counter is not None and counter[0] >= limit):
         return
@@ -184,6 +185,14 @@ def _walk(
         counter[0] += 1
 
     info = _info(node, prefix or "0")
+    if visible_only and info["states"]:
+        if "visible" not in info["states"]:
+            return
+        if (
+            "showing" not in info["states"]
+            and info["role"] not in ("frame", "dialog", "window")
+        ):
+            return
     if prefix and (info["role"] != "panel" or info["name"]):
         yield node, info
 
@@ -199,12 +208,34 @@ def _walk(
         except Exception:
             continue
         child_prefix = f"{prefix}/{i}" if prefix else str(i)
-        yield from _walk(child, child_prefix, depth + 1, max_depth, limit, counter)
+        yield from _walk(
+            child,
+            child_prefix,
+            depth + 1,
+            max_depth,
+            limit,
+            counter,
+            visible_only,
+        )
 
 
-def tree(app_name: str, max_depth: int = 6, limit: int = 4000) -> list[dict[str, Any]]:
+def tree(
+    app_name: str,
+    max_depth: int = 6,
+    limit: int = 4000,
+    visible_only: bool = True,
+) -> list[dict[str, Any]]:
     app = _app(app_name)
-    return [info for _, info in _walk(app, max_depth=max_depth, counter=[0], limit=limit)]
+    return [
+        info
+        for _, info in _walk(
+            app,
+            max_depth=max_depth,
+            counter=[0],
+            limit=limit,
+            visible_only=visible_only,
+        )
+    ]
 
 
 def _node_by_path(app, path: str):
@@ -248,6 +279,7 @@ def find(
     name: str | None = None,
     node_id: str | None = None,
     max_depth: int = 6,
+    visible_only: bool = True,
 ) -> tuple[Any, dict[str, Any]]:
     app = _app(app_name)
     if not node_id and not role and not name:
@@ -269,7 +301,12 @@ def find(
             ) from exc
 
     best: tuple[float, Any, dict[str, Any]] | None = None
-    for node, info in _walk(app, max_depth=max_depth, counter=[0]):
+    for node, info in _walk(
+        app,
+        max_depth=max_depth,
+        counter=[0],
+        visible_only=True,
+    ):
         score = _score(info, role, name)
         if score >= 0 and (best is None or score > best[0]):
             best = (score, node, info)
@@ -311,7 +348,12 @@ def describe(
 
     app = _app(app_name)
     best: tuple[float, Any, dict[str, Any]] | None = None
-    for node, info in _walk(app, max_depth=max_depth, counter=[0]):
+    for node, info in _walk(
+        app,
+        max_depth=max_depth,
+        counter=[0],
+        visible_only=True,
+    ):
         haystack = f"{info['role']} {info['name']}".lower()
         hits = sum(1 for token in wanted if token in haystack)
         if not hits:

@@ -14,3 +14,17 @@
 - Lint: `uv run ruff check src tests` (once configured).
 - Docs: `docs/desktop-tool.md` is the contract. Update it before changing the
   schema.
+
+## Model workflow
+
+- `desktop` is the only action surface. Do not add tools for individual
+  backends or apps.
+- The intended loop is: one `observe`, then one `batch` containing the act,
+  wait, and final observe steps. Avoid one model round trip per click.
+- Prefer `role` + `name` or a tree `id` over coordinates. Use `description`
+  only when the tree has no match.
+- Use `set_value` for sliders and scroll bars. Use `wait` conditions instead of
+  sleeps. Use `force_pointer` for custom QML controls whose AT-SPI action does
+  nothing.
+- Hidden pages and invisible widgets are excluded from `observe` output; use
+  navigation actions to reveal a page instead of asking for a full tree.

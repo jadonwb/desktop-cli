@@ -36,8 +36,8 @@ def test_scroll_direction(monkeypatch):
     monkeypatch.setattr(input, "_ydotool", lambda args: calls.append(args))
     input.scroll("down", 2)
     input.scroll("up", 1)
-    assert calls[0][-2:] == ["-y", "2"]
-    assert calls[1][-2:] == ["-y", "-1"]
+    assert calls[1][-2:] == ["-y", "-2"]
+    assert calls[3][-2:] == ["-y", "1"]
 
 
 def test_drag_rejects_negative_duration(monkeypatch):

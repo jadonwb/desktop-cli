@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -126,7 +127,11 @@ def observe(args: dict[str, Any]) -> dict[str, Any]:
             data["tree"] = []
         else:
             try:
-                data["tree"] = atspi.tree(app, int(args.get("max_depth") or 6))
+                data["tree"] = atspi.tree(
+                    app,
+                    int(args.get("max_depth") or 6),
+                    int(args.get("max_nodes") or 200),
+                )
             except ToolError as exc:
                 data["tree"] = []
                 data["tree_error"] = exc.message
@@ -639,10 +644,83 @@ _HANDLERS = {
 }
 
 
+async def _batch(args: dict[str, Any]) -> dict[str, Any]:
+    steps = args.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise ToolError("invalid_request", "batch requires a non-empty steps array")
+
+    started = time.perf_counter()
+    results: list[dict[str, Any]] = []
+    failed_at: int | None = None
+
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise ToolError("invalid_request", f"step {index} is not an object")
+        if step.get("op") == "batch":
+            raise ToolError("invalid_request", "batch cannot contain another batch")
+        if step.get("op") not in OPS:
+            results.append(
+                {
+                    "index": index,
+                    "ok": False,
+                    "op": step.get("op"),
+                    "reason": "invalid_request",
+                    "message": f"unknown op {step.get('op')!r}",
+                }
+            )
+            failed_at = index
+            break
+
+        try:
+            result = await dispatch(step)
+        except ToolError as exc:
+            results.append(
+                {
+                    "index": index,
+                    "ok": False,
+                    "op": step.get("op"),
+                    "action": step.get("action"),
+                    "reason": exc.reason,
+                    "message": exc.message,
+                    **exc.data,
+                }
+            )
+            failed_at = index
+            break
+
+        results.append(
+            {
+                "index": index,
+                "ok": True,
+                "op": step.get("op"),
+                "action": step.get("action"),
+                "data": result.get("data"),
+                "meta": result.get("meta"),
+            }
+        )
+        # Let GTK/Qt process the action before the next step searches the tree.
+        if step.get("op") == "act":
+            await asyncio.sleep(0.05)
+
+    elapsed = int((time.perf_counter() - started) * 1000)
+    return {
+        "ok": failed_at is None,
+        "op": "batch",
+        "data": {
+            "steps": results,
+            "completed": len(results),
+            "failed_at": failed_at,
+        },
+        "meta": {"elapsed_ms": elapsed},
+    }
+
+
 async def dispatch(args: dict[str, Any]) -> dict[str, Any]:
     op = args.get("op")
     if op not in OPS:
         raise ToolError("invalid_request", f"unknown op {op!r}", {"ops": list(OPS)})
+    if op == "batch":
+        return await _batch(args)
 
     started = time.perf_counter()
     data = _HANDLERS[op](args)

@@ -4,7 +4,7 @@ One MCP tool for everything on the desktop that is not the browser.
 
 ```text
 desktop(
-  op: "observe" | "act" | "wait" | "screenshot" | "find",
+  op: "observe" | "act" | "wait" | "screenshot" | "find" | "batch",
   app?: string,
   window?: string,
   include?: ("windows"|"layers"|"tree"|"text"|"screenshot")[],
@@ -26,6 +26,8 @@ desktop(
   condition?: { kind: "window"|"tree"|"text"|"idle", ... },
   timeout_ms?: integer,
   max_depth?: integer,
+  max_nodes?: integer,
+  steps?: object[],
   args?: string[],
   region?: { x, y, width, height },
   duration_ms?: integer,
@@ -44,7 +46,9 @@ The model sees only this tool. It never chooses between AT-SPI, Hyprland,
 Returns a compact snapshot. Default includes windows and the active window.
 Add `include: ["tree"]` for an app's accessibility tree, `"text"` for terminal
 text, `"layers"` for layer-shell surfaces (bars, panels), and `"screenshot"` for
-a capture path.
+a capture path. The tree includes only visible nodes and defaults to
+`max_nodes: 200`; raise it only when the target is not in the first page of
+results.
 
 ```jsonc
 {"op":"observe","include":["windows","layers","tree"],"app":"zenity"}
@@ -119,7 +123,7 @@ Backend order:
 | focus | Hyprland `hl.dsp.focus`, legacy `focuswindow` | AT-SPI focus, then pointer click at bounds |
 | close | Hyprland `hl.dsp.window.close`, legacy `closewindow` | AT-SPI `window.close` |
 | launch | direct `Popen` with argv, detached | — |
-| scroll | `ydotool mousemove --wheel` | AT-SPI `set_value` on a scroll bar is more reliable |
+| scroll | `ydotool mousemove --wheel` after a tiny relative move for pointer focus | AT-SPI `set_value` on a scroll bar is more precise |
 | touch | mapped to a left pointer click | — |
 | drag | Hyprland cursor warp + `ydotool` button down/up | — |
 | resize | Hyprland `hl.dsp.window.resize`, legacy `resizewindowpixel` | — |
@@ -190,6 +194,34 @@ Jev is never exposed as a separate tool. It is a resolver inside `find` and the
 question; a box is used only when presence probability clears
 `DESKTOP_MCP_JEV_MIN_CONFIDENCE`.
 
+### `batch`
+
+Run up to a short plan in one model round trip. Each step uses the same fields
+as a normal call and runs in order. The batch stops at the first failure and
+returns the completed steps with the failing step's structured error.
+
+```jsonc
+{"op":"batch","steps":[
+  {"op":"act","action":"click","target":{"role":"button","name":"Settings"}},
+  {"op":"act","action":"type","target":{"role":"text","name":"Workspace"},"text":"atlas"},
+  {"op":"act","action":"click","target":{"role":"button","name":"Save"}},
+  {"op":"wait","condition":{"kind":"tree","app":"ui_workbench.py","role":"label","value":"Settings saved: atlas"}},
+  {"op":"observe","app":"ui_workbench.py","include":["tree"],"max_nodes":60}
+]}
+```
+
+Result:
+
+```jsonc
+{"ok":true,"op":"batch","data":{"completed":5,"failed_at":null,"steps":[
+  {"index":0,"ok":true,"op":"act","action":"click","data":{...},"meta":{"elapsed_ms":8}},
+  ...
+]}}
+```
+
+Nested batches are rejected. Use one batch per screen or per decision point;
+send a fresh `observe` when the page changes in a way the model cannot predict.
+
 ## Targets
 
 ```jsonc
@@ -248,6 +280,20 @@ a QML `TapHandler`; use `force_pointer: true` for that case.
 Quickshell registers as an AT-SPI application but exposes no child widgets. Its
 windows are layer-shell surfaces. Use `observe include=["layers"]` for geometry,
 then pointer events or the shell's IPC (`qs ipc`, `omarchy-shell`).
+
+## Model workflow
+
+1. `observe` once with `include: ["windows", "tree"]` for the target app.
+2. Choose semantic targets (`role`+`name` or tree `id`).
+3. Send one `batch` with the act steps, `wait` conditions for state changes, and
+   a final `observe`.
+4. If a step fails, retry only that step with a different target; do not repeat
+   the whole plan.
+5. Use `set_value` for sliders/scroll bars, `force_pointer` for custom QML
+   items, and `layers` for Quickshell panels.
+
+Hidden pages and invisible widgets are excluded from `observe`, so navigate to a
+page before reading its controls.
 
 ## Non-goals
 

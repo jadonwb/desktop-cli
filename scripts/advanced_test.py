@@ -105,6 +105,9 @@ async def wait_window(session: ClientSession, title: str) -> None:
 
 
 async def checks(session: ClientSession) -> None:
+    tools = await session.list_tools()
+    check("one tool exposed", [t.name for t in tools.tools] == ["desktop"])
+
     launched = await call(
         session,
         {
@@ -242,6 +245,15 @@ async def checks(session: ClientSession) -> None:
         relative["data"]["after"]["at"] != moved["data"]["after"]["at"],
         f"{relative['data']['after']['at']}",
     )
+    far = await call(
+        session,
+        {"op": "act", "action": "move", "window": TITLE, "x": 400, "y": 300},
+    )
+    check(
+        "move large distance",
+        far["data"]["after"]["at"] == [400, 300],
+        f"{far['data']['after']['at']}",
+    )
     await call(session, {"op": "act", "action": "move", "window": TITLE, "x": 220, "y": 130})
 
     # Geometry validation edges.
@@ -373,6 +385,55 @@ async def checks(session: ClientSession) -> None:
         expect_error="action_not_supported",
     )
     check("set_value validation errors", True)
+
+    # Wheel scroll over genuinely scrollable content. The backend nudges the
+    # pointer first so Wayland gives the window pointer focus.
+    bar_zero = (
+        await call(session, {"op": "find", "app": "ui_fixture.py", "target": {"role": "scroll bar"}})
+    )["data"]["target"]
+    await call(
+        session,
+        {
+            "op": "act",
+            "app": "ui_fixture.py",
+            "action": "set_value",
+            "target": {"role": "scroll bar"},
+            "value": bar_zero["value_min"],
+        },
+    )
+    pane = await call(
+        session,
+        {"op": "find", "app": "ui_fixture.py", "target": {"role": "scroll pane"}},
+    )
+    pbounds = pane["data"]["target"]["bounds"]
+    window = next(w for w in clients() if w.get("title") == TITLE)
+    at = window["at"]
+    point = {
+        "x": at[0] + pbounds[0] + pbounds[2] // 2,
+        "y": at[1] + pbounds[1] + pbounds[3] // 2,
+    }
+    for _ in range(3):
+        await call(
+            session,
+            {"op": "act", "action": "scroll", "direction": "down", "amount": 20, "target": point},
+        )
+        await asyncio.sleep(0.2)
+    scrolled = (
+        await call(session, {"op": "find", "app": "ui_fixture.py", "target": {"role": "scroll bar"}})
+    )["data"]["target"]["value"]
+    check("wheel scroll down moves content", scrolled > 500, f"{scrolled:.1f}")
+    check("wheel event reached app", wait_event(lambda event: event.get("event") == "wheel"))
+
+    for _ in range(4):
+        await call(
+            session,
+            {"op": "act", "action": "scroll", "direction": "up", "amount": 20, "target": point},
+        )
+        await asyncio.sleep(0.2)
+    back = (
+        await call(session, {"op": "find", "app": "ui_fixture.py", "target": {"role": "scroll bar"}})
+    )["data"]["target"]["value"]
+    check("wheel scroll up returns to top", back < scrolled, f"{back:.1f}")
 
     # Natural-language find and tree wait.
     described = await call(

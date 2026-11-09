@@ -141,8 +141,13 @@ def scroll(
     if x is not None and y is not None:
         move(x, y)
 
-    dx = amount if direction == "right" else -amount if direction == "left" else 0
-    dy = amount if direction == "down" else -amount if direction == "up" else 0
+    # A warp does not update Wayland pointer focus by itself. Send a tiny
+    # relative motion so the window under the cursor becomes the wheel target.
+    _ydotool(["mousemove", "-x", "1", "-y", "0"])
+    time.sleep(0.05)
+
+    dx = -amount if direction == "right" else amount if direction == "left" else 0
+    dy = -amount if direction == "down" else amount if direction == "up" else 0
     _ydotool(["mousemove", "--wheel", "-x", str(dx), "-y", str(dy)])
     return {
         "method": "ydotool",

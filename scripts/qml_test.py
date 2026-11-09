@@ -273,6 +273,8 @@ async def main() -> int:
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
+                tools = await session.list_tools()
+                check("one tool exposed", [t.name for t in tools.tools] == ["desktop"])
                 await qml_checks(session)
                 await quickshell_checks(session)
     finally:

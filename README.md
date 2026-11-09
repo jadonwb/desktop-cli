@@ -14,13 +14,14 @@ control.
 
 Working and verified end to end:
 
-- `observe` — Hyprland windows, layer surfaces, active window, AT-SPI tree,
-  terminal text, region screenshot
+- `observe` — Hyprland windows, layer surfaces, active window, compact visible
+  AT-SPI tree, terminal text, region screenshot
 - `act` — AT-SPI click/focus/text/value, pointer click/scroll/drag, keyboard
   input, Hyprland focus/close/launch/resize/move, Neovim RPC
 - `wait` — window exists/focused/gone, AT-SPI target, terminal text, desktop idle
 - `screenshot` — visible window region or arbitrary region via `grim -g`
 - `find` — AT-SPI role/name/id, natural-language description, Jev fallback
+- `batch` — run a short observe/act/wait plan in one model round trip
 
 Known gaps:
 
@@ -29,8 +30,9 @@ Known gaps:
   1.5.0 segfaults when Hyprland reports a toplevel capture failure; the fix is in
   grim master but not in a released package. `find`/`act` focus a window first
   when visual resolution needs pixels.
-- Wheel events are consumed by Hyprland's scrolling layout on this machine. Use
-  `set_value` on a scroll bar or slider, or keyboard keys, for precise scrolling.
+- Wheel scrolling nudges the pointer with a tiny relative move first, because a
+  pointer warp alone does not make the window the wheel target. If a target still
+  ignores the wheel, use `set_value` on a scroll bar or slider, or keys.
 - AT-SPI `Component.grab_focus` fails on some GTK4 widgets; `act focus` falls
   back to a pointer click at the widget bounds.
 - Quickshell registers with AT-SPI but exposes no child widgets. Use layer
@@ -251,7 +253,16 @@ uv run python scripts/live_test.py       # core: AT-SPI, pointer, keys, RPC
 uv run python scripts/advanced_test.py   # GTK fixture: typing, geometry, drags, values
 uv run python scripts/qml_test.py        # Qt Quick + Quickshell
 uv run python scripts/terminal_test.py   # tmux, WezTerm, btop TUI
+uv run python scripts/workbench_test.py  # multi-page fixture + one batch call
+uv run python scripts/model_test.py      # restricted agent drives the workbench
 ```
+
+`model_test.py` is the model-in-the-loop check. It uses the project-local
+`desktop-tester` agent from `opencode.jsonc`, which is permission-restricted to
+`execute` and `desktop_desktop`; no shell, file, browser, or other MCP tool can
+run. The agent gets one rich goal over the multi-page `ui_workbench.py` fixture
+and must observe once, plan a batch, navigate pages, save settings, filter logs,
+and close a dialog.
 
 Optional test dependencies: `zenity`, `qml6` (Qt declarative), `quickshell`, and
 `btop`. The core server does not need them.
@@ -291,15 +302,43 @@ PY
 rm -f /tmp/nvim-check.sock
 ```
 
+## Test architecture
+
+Every suite drives the same public surface:
+
+```text
+StdioServerParameters(command="uv", args=["run", "desktop-mcp"])
+ClientSession.initialize()
+list_tools()                     -> exactly one tool, "desktop"
+session.call_tool("desktop", ...) for every action
+```
+
+The fixtures exist so the test can assert what the application actually
+received. Verification reads `hyprctl`, `qs ipc`, `wezterm cli`, or
+`tmux capture-pane`; these are observers, not alternate action paths. Setup and
+cleanup also use those commands directly. The action under test always goes
+through `desktop`.
+
+`live_test`, `advanced_test`, `qml_test`, and `terminal_test` each assert that
+the server exposes exactly one tool. There is no second AT-SPI, pointer,
+terminal, or Qt tool.
+
+`batch` is the latency lever: the model should spend one round trip on
+`observe`, then one on a batch of actions, waits, and a final observe. The
+model-in-the-loop test asserts that the restricted agent uses `batch` and stays
+within a small number of desktop calls. See
+[docs/model-playbook.md](docs/model-playbook.md) for the exact loop and an
+example.
+
 ## Tool
 
 ```text
 desktop(
-  op: observe | act | wait | screenshot | find,
+  op: observe | act | wait | screenshot | find | batch,
   app?, window?, include?,
   action?, target?, to?, text?, key?, direction?, amount?, button?,
   value?, width?, height?, x?, y?, relative?, force_pointer?,
-  condition?, timeout_ms?, max_depth?,
+  condition?, timeout_ms?, max_depth?, max_nodes?, steps?,
   args?, region?, duration_ms?, server?, expression?
 )
 ```
@@ -324,6 +363,13 @@ Quick examples:
 {"op":"screenshot","window":"org.wezfurlong.wezterm"}
 {"op":"find","app":"zenity","target":{"description":"the OK button"}}
 {"op":"act","action":"rpc","expression":"g:colors_name"}
+{"op":"batch","steps":[
+  {"op":"act","action":"click","target":{"role":"button","name":"Settings"}},
+  {"op":"act","action":"type","target":{"role":"text","name":"Workspace"},"text":"atlas"},
+  {"op":"act","action":"click","target":{"role":"button","name":"Save"}},
+  {"op":"wait","condition":{"kind":"tree","app":"ui_workbench.py","role":"label","value":"Settings saved: atlas"}},
+  {"op":"observe","app":"ui_workbench.py","include":["tree"],"max_nodes":60}
+]}
 ```
 
 ## Screenshots
@@ -396,9 +442,10 @@ Terminal text is exact and cheap:
 - `wait` with `condition.kind="text"` polls terminal text instead of sleeping.
 
 Keyboard input goes through `wtype`; use `act type` for text and `act key` for
-keys or combinations. Full-screen TUIs work the same way, but wheel events are
-unreliable under Hyprland's scrolling layout; use `set_value` on a scroll bar or
-the TUI's own keys.
+keys or combinations. Full-screen TUIs work the same way: `terminal_test.py`
+toggles btop boxes with `1`–`4`, cycles presets with `p`, and quits with `q`
+through the same `desktop` tool calls. Use `set_value` on a scroll bar or the
+TUI's own keys when wheel scrolling is awkward.
 
 ## Troubleshooting
 
@@ -410,7 +457,7 @@ the TUI's own keys.
 | `backend_unavailable: ydotool` | Install `ydotool` and start `ydotool.service`. |
 | `ydotool failed: ... ydotoold` | The daemon is not running, or the user cannot write `/dev/uinput`. Check group membership and the user service. |
 | Pointer click does not act | Verify `hyprctl cursorpos` after `move`; the cursor must be over the visible window. Focus the window first. |
-| Wheel scroll does nothing | Hyprland's scrolling layout consumes wheel events. Use `set_value` on a scroll bar or slider, or send PageDown/Home/End keys. |
+| Wheel scroll does nothing | The pointer must be over the scrollable widget and the window must have pointer focus; `scroll` sends a tiny relative move to establish it. If it still fails, use `set_value` or PageDown/Home/End keys. |
 | Qt app has an empty accessibility tree | Start it with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`. The server sets this for apps it launches. |
 | Quickshell app has no AT-SPI children | Expected. Use `observe include=["layers"]` plus pointer events, or the shell IPC. |
 | A custom QML item ignores AT-SPI `Press` | Pass `force_pointer: true`; `find` returns the widget point. |
@@ -472,7 +519,11 @@ scripts/
   advanced_test.py   GTK fixture: typing, geometry, drags, values
   qml_test.py        Qt Quick and Quickshell checks
   terminal_test.py   tmux / WezTerm / btop checks
-  ui_fixture.py      GTK4 test fixture
+  workbench_test.py  multi-page fixture + one batch call
+  model_test.py      restricted agent drives the multi-page workbench
+  ui_fixture.py      single-page GTK4 test fixture
+  ui_workbench.py    multi-page GTK4 fixture: pages, form, filter, dialog
   ui_fixture.qml     Qt Quick test fixture
   quickshell-fixture/  standalone Quickshell panel + IPC fixture
+opencode.jsonc       project agent: desktop-tester, desktop-only permissions
 ```

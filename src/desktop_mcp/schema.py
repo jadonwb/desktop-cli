@@ -1,6 +1,6 @@
 """The public schema for the one `desktop` MCP tool."""
 
-OPS = ("observe", "act", "wait", "screenshot", "find")
+OPS = ("observe", "act", "wait", "screenshot", "find", "batch")
 
 ACTIONS = (
     "click",
@@ -97,6 +97,28 @@ DESKTOP_SCHEMA = {
             "minimum": 1,
             "default": 6,
             "description": "Maximum AT-SPI tree depth for observe/find.",
+        },
+        "max_nodes": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 200,
+            "description": "Maximum visible AT-SPI nodes returned by observe.",
+        },
+        "steps": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "op": {
+                        "type": "string",
+                        "enum": [item for item in OPS if item != "batch"],
+                    }
+                },
+                "required": ["op"],
+                "description": "One step using the same fields as a normal call, with op != batch.",
+                "additionalProperties": True,
+            },
+            "description": "Sequential steps for op=batch. Stops at the first error.",
         },
         "args": {
             "type": "array",

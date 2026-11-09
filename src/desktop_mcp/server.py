@@ -19,10 +19,14 @@ from .ops import dispatch
 from .schema import DESKTOP_SCHEMA
 
 TOOL_DESCRIPTION = (
-    "Observe and control the local Hyprland desktop. Call op=observe first. "
-    "Prefer semantic targets (role+name) over coordinates. Use op=find only "
-    "when the accessibility tree has no match. Screenshots are for visual "
-    "assertions, not navigation."
+    "Observe and control the local Hyprland desktop. Workflow: call op=observe "
+    "once for the current screen, then use op=batch to run a short plan of act, "
+    "wait, and observe steps in one round trip. Prefer semantic targets "
+    "(role+name or tree id) over coordinates. Use action=set_value for sliders "
+    "and scroll bars, op=wait instead of sleeping, and force_pointer=true for "
+    "custom QML items whose AT-SPI action does nothing. Screenshots are for "
+    "visual assertions, not navigation. The accessibility tree is visible-only "
+    "and capped at max_nodes."
 )
 
 

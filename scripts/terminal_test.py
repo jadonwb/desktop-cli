@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -96,9 +97,9 @@ async def checks(session: ClientSession) -> None:
         snapshot["data"]["text"]["backend"],
     )
 
-    # TUI inside tmux: capture the screen, then quit.
+    # TUI inside tmux: wait for the screen, then quit.
     tmux("send-keys", "-t", TMUX, "btop", "Enter")
-    time.sleep(2.0)
+    await wait_text(session, TMUX, "cpu", timeout_ms=8000)
     tui = await call(session, {"op": "observe", "app": TMUX, "include": ["text"]})
     text = tui["data"]["text"]["text"]
     check(
@@ -138,19 +139,58 @@ async def checks(session: ClientSession) -> None:
 
     await call(session, {"op": "act", "action": "type", "text": "btop"})
     await call(session, {"op": "act", "action": "key", "key": "Return"})
-    await wait_text(session, pane, "cpu", timeout_ms=8000)
-    screen = await call(session, {"op": "observe", "app": pane, "include": ["text"]})
+    await wait_text(session, pane, "preset", timeout_ms=8000)
+
+    async def screen() -> str:
+        result = await call(session, {"op": "observe", "app": pane, "include": ["text"]})
+        return result["data"]["text"]["text"]
+
+    async def marker(name: str, present: bool, timeout: float = 2.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if (name in await screen()) == present:
+                return True
+            await asyncio.sleep(0.1)
+        return False
+
+    text = await screen()
     check(
         "WezTerm TUI capture",
-        "cpu" in screen["data"]["text"]["text"].lower()
-        or "mem" in screen["data"]["text"]["text"].lower(),
+        "preset" in text and ("¹cpu" in text or "²mem" in text or "⁴proc" in text),
+        f"{len(text)} chars",
     )
+
+    # Toggle each btop box off and back on.
+    for key, name in (("1", "¹cpu"), ("2", "²mem"), ("3", "³net"), ("4", "⁴proc")):
+        was_present = name in await screen()
+        await call(session, {"op": "act", "action": "key", "key": key})
+        check(
+            f"btop toggle {name}",
+            await marker(name, not was_present),
+            "off" if was_present else "on",
+        )
+        await call(session, {"op": "act", "action": "key", "key": key})
+        await marker(name, was_present)
+
+    # Presets cycle in the header.
+    def preset(value: str) -> str | None:
+        match = re.search(r"preset\s+([0-9*])", value)
+        return match.group(1) if match else None
+
+    before = preset(await screen())
+    await call(session, {"op": "act", "action": "key", "key": "p"})
+    await asyncio.sleep(0.4)
+    after = preset(await screen())
+    check("btop preset cycles", after is not None and after != before, f"{before} -> {after}")
+
     await call(session, {"op": "act", "action": "key", "key": "q"})
-    await wait_text(session, pane, "$", timeout_ms=5000)
+    await wait_text(session, pane, "$", timeout_ms=8000)
     check("TUI quits on q and returns to shell", True)
 
     subprocess.run(["wezterm", "cli", "kill-pane", "--pane-id", pane], check=False)
-    check("wezterm pane closes", pane not in subprocess.check_output(["wezterm", "cli", "list", "--format", "json"], text=True))
+    time.sleep(0.3)
+    remaining = json.loads(subprocess.check_output(["wezterm", "cli", "list", "--format", "json"], text=True))
+    check("wezterm pane closes", all(str(item.get("pane_id")) != pane for item in remaining))
     tmux("kill-session", "-t", TMUX)
 
 
@@ -166,6 +206,8 @@ async def main() -> int:
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
+                tools = await session.list_tools()
+                check("one tool exposed", [t.name for t in tools.tools] == ["desktop"])
                 await checks(session)
     finally:
         tmux("kill-session", "-t", TMUX)
