@@ -1,0 +1,16 @@
+post_install() {
+  cat <<'EOF'
+desktop-mcp installed.
+
+ydotool needs /dev/uinput access and a per-user daemon:
+  systemctl --user enable --now ydotool.service
+  desktop-mcp-doctor
+
+If /dev/uinput is not writable, add the user to the group named by the
+distro udev rule (usually input) and log out and back in.
+EOF
+}
+
+post_upgrade() {
+  post_install
+}

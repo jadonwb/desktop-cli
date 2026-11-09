@@ -1,6 +1,42 @@
 # Packaging and installation plan
 
-Status: research complete, implementation not started.
+Status: first packaged version implemented and tested on Omarchy; ws205 testing
+is pending.
+
+## First packaged version
+
+Implemented in this checkout:
+
+- `scripts/release.sh` builds a wheel, `wheelhouse-cp312` and
+  `wheelhouse-cp314`, `install.sh`, and `SHA256SUMS` under `dist/`.
+- `scripts/install.sh` is a per-user, offline-capable installer with
+  `--check`, `--dry-run`, `--yes`, `--no-system`, `--setup-uinput`, `--system`,
+  `--python`, and `--prefix`/`--bin-dir`. It discovers a `gi`-capable Python,
+  creates the venv, installs from the wheelhouse, writes wrappers, and runs the
+  install-time doctor.
+- `desktop-mcp-doctor --no-session` checks an SSH install without Hyprland:
+  Python/GI, binaries, ydotool version/daemon/socket, `/dev/uinput` access,
+  credentials, and config permissions.
+- `packaging/PKGBUILD` and `packaging/desktop-mcp.install` are the Arch package
+  template.
+- `docs/install.md` is the target-machine guide, including SSH, sudo, offline,
+  Python selection, ydotool/uinput, and troubleshooting.
+
+Verified on Omarchy:
+
+- installed from a **copied** `dist/` into a temporary per-user prefix,
+  offline, with no repository checkout;
+- full doctor: 26/26; install-time doctor: 21/21;
+- installed wrapper exposes exactly one `desktop` tool and `observe` works;
+- `--check` passes; `--dry-run` creates nothing; `SHA256SUMS` verifies;
+- 90 unit tests pass.
+
+Not yet verified:
+
+- `makepkg` build of the PKGBUILD (makedepends not installed in this run);
+- the real `--setup-uinput` sudo path (this machine's `/dev/uinput` is already
+  writable);
+- ws205's Ubuntu 24.04 install and the ydotool 1.0.4 backport.
 
 ## Goal and constraints
 

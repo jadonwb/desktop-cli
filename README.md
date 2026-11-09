@@ -125,9 +125,29 @@ reliably delivered to Wayland clients.
 
 ## Install
 
+For a target machine, use the release directory rather than a checkout. On the
+development machine:
+
 ```sh
-git clone <this repository> /path/to/desktop-mcp
-cd /path/to/desktop-mcp
+scripts/release.sh
+```
+
+Copy `dist/` to the target and run:
+
+```sh
+./install.sh --dry-run
+./install.sh --offline --setup-uinput
+```
+
+The installer is per-user, creates a `--system-site-packages` venv, installs the
+wheel from the bundled wheelhouse, writes wrappers, sets up `/dev/uinput` with
+your consent, enables the ydotool user unit, and runs the install-time doctor.
+See [docs/install.md](docs/install.md) for Arch, Ubuntu, SSH, sudo, and offline
+details. The Arch package template is in `packaging/PKGBUILD`.
+
+For development in this checkout:
+
+```sh
 scripts/setup.sh
 ```
 
@@ -135,7 +155,7 @@ scripts/setup.sh
 `--system-site-packages` (required for `gi`/Atspi), runs `uv sync`, enables the
 `ydotool` user unit, and runs the doctor. Use `--check` to inspect a machine
 without changing it. See [docs/packaging.md](docs/packaging.md) for the
-dependency matrix and the Arch packaging plan.
+dependency matrix.
 
 Manual alternative:
 

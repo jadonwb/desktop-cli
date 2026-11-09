@@ -13,9 +13,11 @@ display. A package declares these; it does not bundle them.
 from __future__ import annotations
 
 import argparse
+import grp
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -84,6 +86,101 @@ def _module(name: str, *, required: bool = True, fix: str = "") -> dict[str, Any
         )
     version = getattr(module, "__version__", "")
     return _check(f"python:{name}", True, detail=version or "imported")
+
+
+def _gi_import() -> dict[str, Any]:
+    """Check the Atspi typelib without opening the session desktop."""
+    try:
+        import gi
+
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi  # noqa: F401
+    except Exception as exc:  # noqa: BLE001
+        return _check(
+            "python:gi-atspi",
+            False,
+            detail=f"{type(exc).__name__}: {exc}",
+            fix="install python3-gi and gir1.2-atspi-2.0 (Ubuntu) or python-gobject and at-spi2-core (Arch)",
+        )
+    return _check("python:gi-atspi", True, detail="Atspi 2.0 typelib importable")
+
+
+def _uinput_access() -> dict[str, Any]:
+    path = "/dev/uinput"
+    if not os.path.exists(path):
+        return _check(
+            "uinput",
+            False,
+            detail="/dev/uinput does not exist",
+            fix="load the uinput module or install the distro kernel package",
+        )
+    try:
+        stat = os.stat(path)
+        group = grp.getgrgid(stat.st_gid).gr_name
+    except (OSError, KeyError):
+        stat = None
+        group = "unknown"
+    writable = os.access(path, os.W_OK)
+    mode = oct(stat.st_mode & 0o777) if stat else "unknown"
+    return _check(
+        "uinput",
+        writable,
+        detail=f"{path} mode={mode} group={group} writable={writable}",
+        fix=(
+            'install a udev rule: KERNEL=="uinput", GROUP="input", MODE="0660", '
+            'OPTIONS+="static_node=uinput"; reload/trigger udev; add the user to '
+            "the group if needed and log in again"
+        ),
+    )
+
+
+def _ydotool_version() -> dict[str, Any]:
+    if not shutil.which("ydotool"):
+        return _check(
+            "ydotool version",
+            False,
+            detail="ydotool is not installed",
+            fix="install ydotool >=1.0.4 (Ubuntu 24.04 needs the 1.0.4 backport)",
+        )
+    version = ""
+    try:
+        if shutil.which("pacman"):
+            result = subprocess.run(
+                ["pacman", "-Q", "ydotool"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            parts = (result.stdout or "").split()
+            version = parts[1] if len(parts) >= 2 else ""
+        elif shutil.which("dpkg-query"):
+            result = subprocess.run(
+                ["dpkg-query", "-W", "-f=${Version}", "ydotool"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            version = (result.stdout or "").strip()
+    except (OSError, subprocess.TimeoutExpired):
+        version = ""
+    if not version:
+        return _check(
+            "ydotool version",
+            False,
+            detail="could not determine the installed ydotool version",
+            fix="install ydotool >=1.0.4",
+        )
+    match = re.match(r"(\d+)\.(\d+)", version)
+    major = int(match.group(1)) if match else 0
+    ok = major >= 1
+    return _check(
+        "ydotool version",
+        ok,
+        detail=version,
+        fix="install ydotool >=1.0.4 (Ubuntu 24.04 needs the 1.0.4 backport)",
+    )
 
 
 def _atspi() -> dict[str, Any]:
@@ -172,13 +269,18 @@ def _ydotool_daemon() -> dict[str, Any]:
 
     ok = bool(socket or service)
     detail = socket or (f"active: {service}" if service else "no socket and no active user unit")
+    try:
+        group = grp.getgrgid(os.stat("/dev/uinput").st_gid).gr_name
+    except (OSError, KeyError):
+        group = "input"
     return _check(
         "ydotool daemon",
         ok,
         detail=detail,
         fix=(
             "systemctl --user enable --now ydotool.service; "
-            f"sudo usermod -aG input {os.environ.get('USER', '$USER')} (then log in again)"
+            f"if /dev/uinput is not writable, add the user to {group} "
+            "and log in again"
         ),
     )
 
@@ -274,28 +376,32 @@ def _image_support() -> dict[str, Any]:
     )
 
 
-def run_checks() -> dict[str, Any]:
+def run_checks(*, session: bool = True) -> dict[str, Any]:
     checks: list[dict[str, Any]] = [
         _python_version(),
         _module("mcp", fix="uv sync"),
         _module("pydantic", fix="uv sync"),
         _module("httpx", fix="uv sync"),
-        _atspi(),
-        _hyprland(),
+        _atspi() if session else _gi_import(),
+        _binary("hyprctl", fix="install hyprland"),
+        *([_hyprland()] if session else []),
         _binary("grim", fix="install grim"),
         _binary("wtype", fix="install wtype"),
-        _binary("ydotool", fix="install ydotool"),
+        _binary("ydotool", fix="install ydotool >=1.0.4"),
+        _ydotool_version(),
         _ydotool_daemon(),
+        _uinput_access(),
         _image_support(),
         _credentials(),
         *_config_permissions(),
-        *_session(),
+        *([] if not session else _session()),
         *_optional_binaries(),
     ]
     failed = [item for item in checks if item["status"] == FAIL]
     warned = [item for item in checks if item["status"] == WARN]
     return {
         "ok": not failed,
+        "session": session,
         "summary": {
             "passed": len(checks) - len(failed) - len(warned),
             "failed": len(failed),
@@ -313,6 +419,10 @@ def run_checks() -> dict[str, Any]:
 
 def _render(result: dict[str, Any]) -> str:
     lines = ["desktop-mcp doctor"]
+    if not result.get("session", True):
+        lines.append(
+            "  install-time check: session, Hyprland, and AT-SPI desktop skipped"
+        )
     for item in result["checks"]:
         label = {"pass": "PASS", "warn": "WARN", "fail": "FAIL"}[item["status"]]
         line = f"  {label}  {item['name']}"
@@ -336,11 +446,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--json", action="store_true", help="print machine-readable JSON")
     parser.add_argument(
+        "--no-session",
+        action="store_true",
+        help="skip session/Hyprland/AT-SPI desktop checks (for SSH installs)",
+    )
+    parser.add_argument(
         "--version", action="version", version=f"desktop-mcp-doctor {__version__}"
     )
     args = parser.parse_args(argv)
 
-    result = run_checks()
+    result = run_checks(session=not args.no_session)
     if args.json:
         print(json.dumps(result, indent=2))
     else:
