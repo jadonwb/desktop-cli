@@ -67,6 +67,28 @@ never calls a tool. There is no model call between two actions.
 }
 ```
 
+A GUI with no accessible children uses a visual surface:
+
+```jsonc
+{"op":"goal","app":"omacalc","goal":"Click 389 times 414",
+ "objectives":[
+   {"instruction":"Click 3 8 9 × 4 1 4 =","surface":"visual",
+    "visual":{"action":"click_sequence",
+              "targets":["the 3 key","the 8 key","the 9 key","the × key",
+                         "the 4 key","the 1 key","the 4 key","the = key"]},
+    "success":{"kind":"visual","question":"Does the display show 161046?"}}
+ ]}
+```
+
+A command uses the terminal surface:
+
+```jsonc
+{"op":"goal","app":"<pane id>","goal":"Calculate",
+ "objectives":[{"instruction":"Run echo $((389*414))","surface":"terminal",
+   "input":"echo $((389*414))","keys":["Return"],"window":"<terminal window>",
+   "success":{"kind":"text","value":"161046"}}]}
+```
+
 Predicates (`success.kind`):
 - `tree`: role/name/value; `state=present|gone`; `checked=true|false`; `count`.
 - `window`: `class`, `title`, or `app`; `state=exists|gone|focused`.
