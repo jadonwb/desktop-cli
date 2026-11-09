@@ -67,6 +67,7 @@ install -m 0644 packaging/ydotool-backport/README.md "$DIST/ydotool-backport/REA
 install -m 0644 packaging/ydotool-backport/SHA256SUMS "$DIST/ydotool-backport/SHA256SUMS"
 
 install -m 0755 scripts/install.sh "$DIST/install.sh"
+install -m 0755 scripts/uninstall.sh "$DIST/uninstall.sh"
 if [[ -f docs/install.md ]]; then
   install -m 0644 docs/install.md "$DIST/INSTALL.md"
 fi

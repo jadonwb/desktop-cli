@@ -147,8 +147,11 @@ or, without root:
 The installer detects the mode from the user, installs host packages and the
 bundled ydotool 1.0.4 backport, creates a `--system-site-packages` venv, writes
 one `desktop-mcp` command, sets up `/dev/uinput`, enables the ydotool user unit,
-and runs `desktop-mcp doctor` automatically. A system install also removes an
-earlier per-user wrapper so PATH resolves to `/usr/local/bin`.
+and runs `desktop-mcp doctor` automatically. It never deletes a prior install;
+if an earlier per-user wrapper shadows the system command, it prints the path so
+you can remove it manually. The release also contains `uninstall.sh`, which
+removes only the install created by that same release (it checks a versioned
+manifest in the install prefix).
 
 See [docs/install.md](docs/install.md) for Arch, Ubuntu, SSH, sudo, and offline
 details. The Arch package template is in `packaging/PKGBUILD`.

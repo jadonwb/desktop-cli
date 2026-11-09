@@ -22,9 +22,9 @@ That is a system install:
 /opt/desktop-mcp/venv               private Python environment
 ```
 
-`sudo ./install.sh` also installs host packages, the ydotool backport, the
-`/dev/uinput` udev rule, removes an earlier per-user wrapper, enables the
-ydotool user service, and runs the doctor as your user.
+`sudo ./install.sh` also installs host packages, the ydotool backport, applies
+the `/dev/uinput` udev rule, enables the ydotool user service, and runs the
+doctor as your user.
 
 For a per-user install without sudo:
 
@@ -33,6 +33,29 @@ For a per-user install without sudo:
 ```
 
 It writes `~/.local/bin/desktop-mcp` and `~/.local/share/desktop-mcp/venv`.
+
+### A prior install
+
+The installer never deletes a prior install. If an earlier per-user
+`~/.local/bin/desktop-mcp` shadows the system command, it prints a warning with
+the exact path. Remove an old install by hand; it is not the installer's or this
+release's uninstaller's job.
+
+`uninstall.sh` from this release matches only the install this release created.
+The installer writes a small manifest at
+`<prefix>/.desktop-mcp-install` with the version, prefix, and command path.
+The uninstaller refuses to run when the manifest is missing or names a different
+version.
+
+```sh
+./uninstall.sh             # remove this release's per-user install
+sudo ./uninstall.sh        # remove this release's system install
+```
+
+It removes only the wrapper it wrote and the venv it created, after checking the
+exact wrapper contents and the venv's console script. Host packages,
+`/dev/uinput`, group membership, the ydotool service, and credentials are left
+alone.
 The command is the same in both modes, and so is the MCP configuration:
 
 ```jsonc
@@ -223,22 +246,22 @@ The venv is reused and the wheel is replaced. Restart the MCP client afterward.
 
 ## Uninstall
 
-System install:
+Use the uninstaller from the same release that created the install. It reads
+`<prefix>/.desktop-mcp-install` and refuses to touch an install with a different
+version or a missing manifest. Older installs are removed by hand.
 
 ```sh
-sudo rm -f /usr/local/bin/desktop-mcp
-sudo rm -rf /opt/desktop-mcp
+./uninstall.sh             # per-user
+sudo ./uninstall.sh        # system
 ```
 
-Per-user install:
+It removes only the wrapper with the exact two-line form the installer writes
+and a venv containing the package's console script. `--dry-run` prints the
+actions first.
 
-```sh
-rm -f ~/.local/bin/desktop-mcp
-rm -rf ~/.local/share/desktop-mcp
-```
-
-Remove `/etc/udev/rules.d/80-uinput.rules` and the ydotool user unit only if
-nothing else uses them.
+Host packages, `/etc/udev/rules.d/80-uinput.rules`, group membership, the ydotool
+user unit, and credentials are left alone. Remove those by hand only if nothing
+else uses them.
 
 ## Troubleshooting
 

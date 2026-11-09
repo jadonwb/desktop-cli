@@ -360,6 +360,7 @@ else
   WHEEL="$(find "$SCRIPT_DIR" -maxdepth 1 -type f -name 'desktop_mcp-*.whl' | sort -V | tail -1)"
 fi
 [[ -n "$WHEEL" && -f "$WHEEL" ]] || die "no desktop_mcp wheel next to $SCRIPT_DIR; pass --wheel"
+VERSION="$(basename "$WHEEL" | sed -E 's/^desktop_mcp-([^-]+)-.*/\1/')"
 
 if [[ -n "$WHEELHOUSE_OVERRIDE" ]]; then
   WHEELHOUSE="$WHEELHOUSE_OVERRIDE"
@@ -417,27 +418,44 @@ if (( ! DRY_RUN )); then
   mkdir -p "$BIN_DIR"
 fi
 write_wrapper "$BIN_DIR/desktop-mcp" desktop-mcp
+
+# Record what this release installed. The matching uninstall.sh reads this
+# manifest and refuses to touch an install from a different version.
+MANIFEST="$PREFIX/.desktop-mcp-install"
+if (( DRY_RUN )); then
+  printf '  + write %s\n' "$MANIFEST"
+else
+  {
+    printf 'format=1\n'
+    printf 'version=%s\n' "$VERSION"
+    printf 'prefix=%s\n' "$PREFIX"
+    printf 'bin=%s\n' "$BIN_DIR/desktop-mcp"
+  } > "$MANIFEST"
+  chmod 644 "$MANIFEST"
+fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) warn "$BIN_DIR is not on PATH; add it or call $BIN_DIR/desktop-mcp directly" ;;
 esac
 
-# A system install owns the command. Remove the per-user wrappers written by an
-# earlier per-user install so PATH resolves to /usr/local/bin.
+# Never delete a prior install from an installer. If a per-user wrapper
+# shadows /usr/local/bin, report it and point at the separate uninstaller.
 if (( SYSTEM )) && [[ -n "$TARGET_HOME" ]]; then
+  shadowing=""
   user_bin="$TARGET_HOME/.local/bin"
   for name in desktop-mcp desktop-mcp-doctor desktop-plan; do
     file="$user_bin/$name"
     [[ -f "$file" ]] || continue
     if grep -qs 'desktop-mcp/venv/bin' "$file"; then
-      note "removing the earlier per-user wrapper $file"
-      if (( DRY_RUN )); then
-        printf '  + rm -f %q\n' "$file"
-      else
-        rm -f "$file"
-      fi
+      shadowing="$file"
+      break
     fi
   done
+  if [[ -n "$shadowing" ]]; then
+    warn "an earlier per-user install shadows the system command:"
+    warn "  $shadowing"
+    warn "remove it manually if you no longer need it"
+  fi
 fi
 
 # ---- uinput ----------------------------------------------------------------

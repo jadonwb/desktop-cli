@@ -20,8 +20,10 @@ Implemented in this checkout:
   `--no-session` for SSH checks and `--json` for automation. `--version`
   prints the version. The old `desktop-mcp-doctor` console script remains only
   inside the venv as a compatibility alias.
-- The installer exposes one command, `desktop-mcp`. On a system install it
-  removes an earlier per-user wrapper so PATH resolves to `/usr/local/bin`.
+- The installer exposes one command, `desktop-mcp`. It never deletes a prior
+  install; a shadowing per-user wrapper is reported. The install writes
+  `<prefix>/.desktop-mcp-install`, and the matching `uninstall.sh` refuses to
+  touch a different version or a missing manifest.
 - `packaging/PKGBUILD` and `packaging/desktop-mcp.install` are the Arch package
   template.
 - `packaging/ydotool-backport/` contains the verified official Ubuntu 26.04
@@ -154,8 +156,8 @@ It does:
   dependency, and do not use `uv tool install` because it has no
   `--system-site-packages`;
 - write one `desktop-mcp` wrapper in the chosen bin directory;
-- on a system install, remove an earlier per-user wrapper so PATH resolves to
-  `/usr/local/bin`;
+- report, without deleting, a shadowing per-user wrapper and point at the
+  separate `uninstall.sh`;
 - print an OpenCode MCP snippet with `TYPESAFE_API_KEY_COMMAND`; never store a
   key;
 - set up `ydotool`, `/dev/uinput`, and the user unit automatically, and add the
