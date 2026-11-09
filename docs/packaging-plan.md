@@ -47,10 +47,28 @@ dist/install.sh
 dist/SHA256SUMS
 ```
 
-The wheelhouse is optional for online installs. Include it for an offline
-install and for reproducible installs on a machine without PyPI access. Build
-separate wheelhouses for Python 3.12 (Ubuntu 24.04) and 3.14 (Ubuntu 26.04,
-Arch) because `pydantic-core` is compiled.
+A **wheelhouse** is just a directory of pre-downloaded Python `.whl` files for
+the package and all of its dependencies. It is not a server or a package
+repository. The installer can then run:
+
+```sh
+pip install --no-index --find-links dist/wheelhouse desktop_mcp-<version>-py3-none-any.whl
+```
+
+That installs with no PyPI/network access. Build the wheel with `uv build`; fill
+the wheelhouse with `pip download` for the target platform and Python. Example
+for Ubuntu 24.04 (Python 3.12, x86_64):
+
+```sh
+python3 -m pip download --dest dist/wheelhouse \
+  --only-binary=:all: --platform manylinux2014_x86_64 \
+  --python-version 3.12 --implementation cp --abi cp312 \
+  mcp pydantic 'httpx>=0.27'
+```
+
+Build separate wheelhouses for Python 3.12 (Ubuntu 24.04) and 3.14 (Ubuntu 26.04,
+Arch) because `pydantic-core` is a compiled wheel. The wheelhouse is optional for
+online installs; include it for offline and reproducible installs.
 
 ### Installer behavior
 
@@ -122,16 +140,38 @@ This is the main portability risk.
   `--wheel`. The current `input.py` uses 1.0.4 flags, so pointer, scroll, and
   drag do not work with 0.1.8.
 
-Decision: **require ydotool >=1.0.4** for full functionality. Do not silently
-degrade. On 24.04 the installer should use one of:
+Decision: **backport ydotool 1.0.4 for Ubuntu 24.04 so it matches Arch**, and
+require >=1.0.4 for full functionality. Do not silently degrade. The backport
+belongs in the app PPA and is also used by the installer. A 0.1.8 adapter is
+possible for click/move, but wheel and drag remain gaps; it should not be the
+default promise.
 
-1. a ydotool 1.0.4 backport package in the app PPA (cleanest for a package);
-2. a pinned source build in the installer (one-time `cmake`/`make` with build
-   deps);
-3. require Ubuntu 26.04 for the fully supported path.
+### Pointer backend alternatives
 
-A 0.1.8 adapter is possible for click/move, but wheel and drag remain gaps; it
-should not be the default promise.
+ydotool is a large dependency for click/scroll/drag because it adds a package,
+a daemon, a socket, and a version backport. Two alternatives are worth testing:
+
+1. **Python uinput backend (`python-evdev`)** — recommended spike. The MCP
+   server opens `/dev/uinput` and creates one virtual mouse with `EV_KEY`
+   (`BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE`) and `EV_REL` (`REL_X`, `REL_Y`,
+   `REL_WHEEL`, `REL_HWHEEL`). Absolute cursor moves continue to use
+   `hyprctl dispatch movecursor`. This removes ydotool, `ydotoold`, the socket,
+   and the version backport. It does **not** remove the udev/group step: the
+   server still needs write access to `/dev/uinput`. `python-evdev` is packaged
+   in Arch (`python-evdev` 2.0.0) and Ubuntu (`python3-evdev`); it can also be
+   installed in the venv/wheelhouse.
+2. **Wayland virtual pointer (`wlrctl` / `zwlr_virtual_pointer_v1`)** — no
+   `/dev/uinput`, no root, no daemon. Hyprland implements the protocol and
+   `wlrctl` supports click, move, and scroll. The gap is drag: `wlrctl` exposes
+   only a complete click, not separate press/move/release, so drag needs a small
+   helper. This is the most dependency-light long-term option, but it is more
+   work than the Python uinput spike.
+
+Keep the ydotool 1.0.4 backport as the known-working first release. Prototype
+the Python uinput backend in parallel; if it passes on ws205, make it the
+default pointer backend and keep ydotool as a fallback. Do not use `dotool` as
+an alternative: it is another uinput wrapper with the same permission
+requirement.
 
 ### uinput setup
 
@@ -161,6 +201,31 @@ The client and daemon must agree on the socket. The doctor should check
 `YDOTOOL_SOCKET` and the actual socket path (`$XDG_RUNTIME_DIR/.ydotool_socket`
 for 1.0.4; verify 0.1.8 if it is ever supported).
 
+### Privileged actions
+
+The default installer is **per-user**: the venv, wrapper, and OpenCode snippet
+live under `~/.local`. `--system` switches to `/opt/desktop-mcp` and
+`/usr/local/bin`. Distro packages are always system installs.
+
+`install.sh` may run `sudo`, but `--dry-run` prints every command first and the
+docs explain why. The privileged actions are limited to:
+
+| Action | Why |
+| --- | --- |
+| `apt-get install` / `pacman -S` host packages | AT-SPI, Hyprland tools, `grim`, `wtype`, ImageMagick, `python3-gi`; on Ubuntu, the ydotool 1.0.4 backport |
+| write `/etc/udev/rules.d/80-uinput.rules` | let the user open `/dev/uinput` for pointer/scroll/drag |
+| `udevadm control --reload-rules` + `udevadm trigger /dev/uinput` | apply the rule without a reboot |
+| `usermod -aG input $USER` **only if** the user is not in the rule's group | group membership; requires a re-login. ws205 is already in `input`, so this is skipped |
+
+No sudo is needed for the venv, wrapper, user unit, or the doctor. The installer
+never stores a key. The user unit is enabled with `systemctl --user enable
+--now ydotool.service`; the `--system`/package cases use the distro-shipped
+unit.
+
+The group step is the only one that cannot take effect in the current session.
+The installer prints that explicitly, and the doctor keeps failing until the
+user logs back in and `/dev/uinput` is writable.
+
 ## Package formats
 
 | Format | Verdict |
@@ -178,8 +243,9 @@ console script and a client config snippet; only `ydotoold` is a daemon.
 1. **Release artifact**: wheel, target wheelhouse, `install.sh`, checksums.
 2. **Portable installer**: distro detection, host deps, venv, wrapper, client
    snippet, doctor.
-3. **ydotool/uinput**: minimum-version check, 24.04 backport/source path, udev
-   rule, user unit, access test.
+3. **ydotool/uinput**: ydotool 1.0.4 backport for noble, minimum-version check,
+   udev rule, user unit, access test. Prototype the Python uinput backend in
+   parallel; if it works, make it the default and keep ydotool as a fallback.
 4. **Arch native**: PKGBUILD/AUR, install message, package test on Omarchy.
 5. **Ubuntu native**: PPA/.deb with private venv, Hyprland PPA dependency,
    ydotool backport; test on ws205.
@@ -206,19 +272,29 @@ Packaging exposes some tool gaps that should be fixed alongside it:
    cleanup of launched apps, live visual drag/scroll goals, event-driven waits,
    capture-on-change evidence, automatic AT-SPI/window mapping.
 
-## Open decisions
+## Decisions and open questions
 
-1. On Ubuntu 24.04, prefer a **ydotool 1.0.4 backport** in the app PPA, a
-   **source build** in the installer, or **require 26.04**?
-2. Install **per-user** (`~/.local`) or **system-wide** (`/opt` + `/usr/local`)?
-   Recommendation: per-user for the portable installer, system-wide for the
-   packages.
-3. Is **offline installation** required? If yes, ship target wheelhouses and
-   checksums.
-4. Should `--setup-uinput` run `sudo` and modify the udev rule/group, or only
-   print the commands? Recommendation: explicit opt-in, never silent.
-5. Should the Ubuntu PPA ship the app and a ydotool backport together, or keep
-   them separate?
+Settled:
+
+- Ubuntu 24.04 gets a **ydotool 1.0.4 backport** matching Arch.
+- The installer is **per-user**; distro packages are **system** installs.
+- The installer **may run sudo**, with `--dry-run`, exact command output, and
+  docs explaining each privileged action. The group step is skipped when the
+  user already has access and is never silent.
+
+Open:
+
+1. Is **offline installation** required? Recommendation: yes; ship the target
+   wheelhouse and checksums.
+2. Should the Ubuntu PPA ship the app and the ydotool 1.0.4 backport together,
+   or keep the backport in a separate PPA? Recommendation: together, so one
+   dependency chain is installable.
+3. Should the **Python uinput backend** spike happen before the first ws205
+   install or after? Recommendation: after the backport path works, then make
+   it the default if it passes. That keeps the first install low-risk and may
+   remove ydotool later.
+4. Does the first release need Ubuntu 26.04 support, or is 24.04 the only
+   target? Recommendation: 24.04 first, 26.04 once the installer is proven.
 
 ## Research record
 
