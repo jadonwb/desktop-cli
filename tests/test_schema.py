@@ -6,8 +6,11 @@ def test_one_flat_tool_schema():
     assert DESKTOP_SCHEMA["required"] == ["op"]
     assert set(DESKTOP_SCHEMA["properties"]["op"]["enum"]) == set(OPS)
     assert set(DESKTOP_SCHEMA["properties"]["action"]["enum"]) == set(ACTIONS)
+    assert {"resize", "move", "set_value", "rpc"} <= set(ACTIONS)
     assert "target" in DESKTOP_SCHEMA["properties"]
     assert "condition" in DESKTOP_SCHEMA["properties"]
+    for key in ("width", "height", "value", "force_pointer", "region"):
+        assert key in DESKTOP_SCHEMA["properties"]
 
 
 def test_target_prefers_semantic_fields():

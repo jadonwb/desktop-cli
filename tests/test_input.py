@@ -38,3 +38,11 @@ def test_scroll_direction(monkeypatch):
     input.scroll("up", 1)
     assert calls[0][-2:] == ["-y", "2"]
     assert calls[1][-2:] == ["-y", "-1"]
+
+
+def test_drag_rejects_negative_duration(monkeypatch):
+    monkeypatch.setattr(input, "move", lambda x, y: None)
+    monkeypatch.setattr(input, "_ydotool", lambda args: None)
+    with pytest.raises(ToolError) as exc:
+        input.drag(0, 0, 10, 10, duration_ms=-1)
+    assert exc.value.reason == "invalid_request"

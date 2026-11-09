@@ -58,10 +58,17 @@ def _wezterm(selector: str | None, lines: int) -> dict[str, Any]:
         raise ToolError("window_not_found", "WezTerm has no panes")
 
     pane: dict[str, Any] | None = None
+    if selector and selector.lower() in ("wezterm", "org.wezfurlong.wezterm"):
+        selector = None
     if selector:
         matches = [candidate for candidate in panes if _matches(candidate, selector)]
-        if matches:
-            pane = next((p for p in matches if p.get("is_active")), matches[0])
+        if not matches:
+            raise ToolError(
+                "window_not_found",
+                f"no WezTerm pane matches {selector!r}",
+                {"panes": [pane.get("pane_id") for pane in panes]},
+            )
+        pane = next((p for p in matches if p.get("is_active")), matches[0])
     if pane is None:
         pane = next((p for p in panes if p.get("is_active")), panes[0])
 

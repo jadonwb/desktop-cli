@@ -48,19 +48,41 @@ def _require_app(args: dict[str, Any], target: dict[str, Any] | None = None) -> 
 
 
 def _window(args: dict[str, Any], target: dict[str, Any] | None = None) -> dict[str, Any]:
-    selector = (
-        args.get("window")
-        or args.get("app")
-        or (target or {}).get("window")
-        or None
-    )
+    app = args.get("app")
+    selector = args.get("window") or app or (target or {}).get("window") or None
     if selector:
-        return hyprland.match_window(str(selector))
+        try:
+            return hyprland.match_window(str(selector))
+        except ToolError:
+            # app= is an AT-SPI application name, which often differs from the
+            # Hyprland class. Use the app's frame title as a second selector.
+            if app and not args.get("window"):
+                title = None
+                try:
+                    title = atspi.window_title(str(app))
+                except ToolError:
+                    pass
+                if title:
+                    return hyprland.match_window(title)
+            raise
 
     active = _active_window()
     if active:
         return active
     raise ToolError("window_not_found", "no window selector and no active window")
+
+
+def _info_point(info: dict[str, Any], window: dict[str, Any]) -> tuple[int, int] | None:
+    bounds = info.get("bounds")
+    if not (isinstance(bounds, list) and len(bounds) >= 4):
+        return None
+    x, y, width, height = (int(value) for value in bounds[:4])
+    if width <= 0 or height <= 0:
+        return None
+    if info.get("bounds_space") == "window":
+        at = window.get("at") or [0, 0]
+        return at[0] + x + width // 2, at[1] + y + height // 2
+    return x + width // 2, y + height // 2
 
 
 def _box_center(window: dict[str, Any], box: dict[str, Any]) -> tuple[int, int]:
@@ -90,6 +112,12 @@ def observe(args: dict[str, Any]) -> dict[str, Any]:
         "active": hyprland.summary(active),
         "windows": [hyprland.summary(window) for window in windows],
     }
+
+    if "layers" in include:
+        try:
+            data["layers"] = hyprland.layer_surfaces()
+        except ToolError as exc:
+            data["layers_error"] = exc.message
 
     if "tree" in include:
         app = _app_hint(args)
@@ -135,8 +163,8 @@ def _capture_for_target(args: dict[str, Any], target: dict[str, Any]) -> tuple[d
     except ToolError as exc:
         if exc.reason != "window_not_visible":
             raise
-        # Visual resolution needs the pixels; bring the window to the active
-        # workspace, then re-read its geometry.
+        # grim -T is disabled (grim 1.5.0 crash); visual resolution needs the
+        # window on the active workspace, so raise it first.
         hyprland.focus(str(window["address"]))
         time.sleep(0.15)
         window = hyprland.match_window(str(window["address"]))
@@ -170,13 +198,129 @@ def _describe_target(
     return result, _box_center(window, box)
 
 
+def _focus_target(
+    args: dict[str, Any], target: dict[str, Any]
+) -> dict[str, Any]:
+    """Raise the window, then focus the widget. Fall back to a pointer click."""
+    app = _require_app(args, target)
+    window = _window(args, target)
+    raised = hyprland.focus(str(window["address"]))
+    time.sleep(0.1)
+
+    try:
+        result = atspi.focus(
+            app,
+            role=target.get("role"),
+            name=target.get("name"),
+            node_id=target.get("id"),
+        )
+        result["window"] = raised.get("window")
+        return result
+    except ToolError:
+        pass
+
+    _, info = atspi.find(
+        app,
+        role=target.get("role"),
+        name=target.get("name"),
+        node_id=target.get("id"),
+    )
+    window = hyprland.match_window(str(window["address"]))
+    point = _info_point(info, window)
+    if point is None:
+        raise ToolError(
+            "action_not_supported",
+            "node cannot take focus and has no clickable bounds",
+            {"target": info},
+        )
+    input.click(*point)
+    return {
+        "target": info,
+        "method": "hyprland+ydotool",
+        "point": point,
+        "window": raised.get("window"),
+    }
+
+
+def _pointer_click_target(
+    args: dict[str, Any], target: dict[str, Any]
+) -> dict[str, Any]:
+    app = _require_app(args, target)
+    _, info = atspi.find(
+        app,
+        role=target.get("role"),
+        name=target.get("name"),
+        node_id=target.get("id"),
+    )
+    window = _window(args, target)
+    point = _info_point(info, window)
+    if point is None:
+        raise ToolError(
+            "action_not_supported",
+            "target has no clickable bounds",
+            {"target": info},
+        )
+    hyprland.focus(str(window["address"]))
+    time.sleep(0.1)
+    window = hyprland.match_window(str(window["address"]))
+    point = _info_point(info, window)
+    if point is None:
+        raise ToolError("action_not_supported", "target has no clickable bounds")
+    return {
+        "action": "click",
+        "method": "pointer",
+        "point": point,
+        "find": info,
+        "click": input.click(*point),
+    }
+
+
+def _click_info(
+    app: str, args: dict[str, Any], target: dict[str, Any], info: dict[str, Any]
+) -> dict[str, Any]:
+    try:
+        return atspi.click(
+            app,
+            role=info.get("role"),
+            name=info.get("name"),
+            node_id=info.get("id"),
+        )
+    except ToolError as exc:
+        if exc.reason != "action_not_supported":
+            raise
+        rich = exc.data.get("target") or info
+        window = _window(args, target)
+        point = _info_point(rich, window)
+        if point is None:
+            raise
+        # Pointer fallback needs the window in view; focusing it also scrolls a
+        # tiling layout so the coordinates are on screen.
+        hyprland.focus(str(window["address"]))
+        time.sleep(0.15)
+        window = hyprland.match_window(str(window["address"]))
+        point = _info_point(rich, window)
+        if point is None:
+            raise
+        return {
+            "action": "click",
+            "method": "atspi+ydotool",
+            "point": point,
+            "find": rich,
+            "click": input.click(*point),
+        }
+
+
 def act(args: dict[str, Any]) -> dict[str, Any]:
     action = args.get("action")
     target = _target(args)
 
     if action == "click":
         if target.get("x") is not None and target.get("y") is not None:
-            return input.click(int(target["x"]), int(target["y"]))
+            return input.click(
+                int(target["x"]),
+                int(target["y"]),
+                str(args.get("button") or "left"),
+            )
 
         if target.get("description") and not any(
             target.get(key) for key in ("id", "role", "name")
@@ -191,19 +335,20 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
                     "find": found,
                 }
             info = found["target"]
-            clicked = atspi.click(
-                _require_app(args, target),
-                role=info.get("role"),
-                name=info.get("name"),
-                node_id=info.get("id"),
-            )
-            return {"action": "click", "find": found, **clicked}
+            return _click_info(_require_app(args, target), args, target, info)
 
-        return atspi.click(
+        if args.get("force_pointer"):
+            return _pointer_click_target(args, target)
+
+        return _click_info(
             _require_app(args, target),
-            role=target.get("role"),
-            name=target.get("name"),
-            node_id=target.get("id"),
+            args,
+            target,
+            {
+                "id": target.get("id"),
+                "role": target.get("role"),
+                "name": target.get("name"),
+            },
         )
 
     if action == "type":
@@ -227,12 +372,7 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
                     )
                 except ToolError:
                     try:
-                        atspi.focus(
-                            app,
-                            role=target.get("role"),
-                            name=target.get("name"),
-                            node_id=target.get("id"),
-                        )
+                        _focus_target(args, target)
                     except ToolError:
                         pass
         return input.text(value)
@@ -275,13 +415,50 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
             raise ToolError("invalid_request", "touch requires target.x and target.y")
         return input.click(int(target["x"]), int(target["y"]))
 
+    if action == "set_value":
+        if args.get("value") is None:
+            raise ToolError("invalid_request", "set_value requires value=")
+        return atspi.set_value(
+            _require_app(args, target),
+            float(args["value"]),
+            role=target.get("role"),
+            name=target.get("name"),
+            node_id=target.get("id"),
+        )
+
+    if action == "resize":
+        if args.get("width") is None or args.get("height") is None:
+            raise ToolError("invalid_request", "resize requires width= and height=")
+        window = _window(args, target)
+        return hyprland.resize(
+            str(window["address"]),
+            int(args["width"]),
+            int(args["height"]),
+            bool(args.get("relative")),
+        )
+
+    if action == "move":
+        if args.get("x") is None or args.get("y") is None:
+            raise ToolError("invalid_request", "move requires x= and y=")
+        window = _window(args, target)
+        return hyprland.move(
+            str(window["address"]),
+            int(args["x"]),
+            int(args["y"]),
+            bool(args.get("relative")),
+        )
+
     if action in ("focus", "close"):
-        selector = args.get("window") or args.get("app")
-        if not selector:
-            raise ToolError("invalid_request", f"{action} requires window= or app=")
+        if action == "focus" and target and any(
+            target.get(key) for key in ("id", "role", "name")
+        ):
+            return _focus_target(args, target)
+
+        window = _window(args, target)
+        address = str(window.get("address"))
         if action == "focus":
-            return hyprland.focus(str(selector))
-        return hyprland.close(str(selector))
+            return hyprland.focus(address)
+        return hyprland.close(address)
 
     if action == "launch":
         app = args.get("app")
@@ -387,27 +564,50 @@ def screenshot(args: dict[str, Any]) -> dict[str, Any]:
     return capture.capture_window(_window(args))
 
 
+def _attach_point(
+    result: dict[str, Any], args: dict[str, Any], target: dict[str, Any]
+) -> dict[str, Any]:
+    info = result.get("target") or {}
+    try:
+        window = _window(args, target)
+        point = _info_point(info, window)
+    except ToolError:
+        point = None
+    if point:
+        result["point"] = point
+    return result
+
+
 def find(args: dict[str, Any]) -> dict[str, Any]:
     target = _target(args)
     app = _app_hint(args, target)
 
-    if app and any(target.get(key) for key in ("id", "role", "name")):
-        try:
-            _, info = atspi.find(
-                app,
-                role=target.get("role"),
-                name=target.get("name"),
-                node_id=target.get("id"),
-            )
-            return {"target": info, "method": "atspi", "confidence": 1.0}
-        except ToolError:
-            pass
+    if app:
+        if any(target.get(key) for key in ("id", "role", "name")):
+            try:
+                _, info = atspi.find(
+                    app,
+                    role=target.get("role"),
+                    name=target.get("name"),
+                    node_id=target.get("id"),
+                )
+                return _attach_point(
+                    {"target": info, "method": "atspi", "confidence": 1.0},
+                    args,
+                    target,
+                )
+            except ToolError:
+                pass
 
         description = target.get("description")
         if description:
             try:
                 _, info, score = atspi.describe(app, description)
-                return {"target": info, "method": "atspi-describe", "confidence": score}
+                return _attach_point(
+                    {"target": info, "method": "atspi-describe", "confidence": score},
+                    args,
+                    target,
+                )
             except ToolError:
                 pass
 

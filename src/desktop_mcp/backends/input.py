@@ -160,6 +160,8 @@ def drag(
     to_y: int,
     duration_ms: int = 250,
 ) -> dict[str, object]:
+    if duration_ms < 0:
+        raise ToolError("invalid_request", "duration_ms must not be negative")
     move(from_x, from_y)
     _ydotool(["click", "-D", "20", hex(BUTTON_DOWN)])
     try:

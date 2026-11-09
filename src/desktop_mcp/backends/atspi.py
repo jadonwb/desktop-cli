@@ -134,24 +134,39 @@ def _info(node, node_id: str) -> dict[str, Any]:
     }
 
 
-def _bounds(node) -> list[int] | None:
+def _bounds(node) -> tuple[list[int] | None, str | None]:
     try:
         component = node.get_component_iface()
         if not component:
-            return None
-        extents = component.get_extents(Atspi.CoordType.SCREEN)
-        if extents.width <= 0 or extents.height <= 0:
-            return None
-        return [extents.x, extents.y, extents.width, extents.height]
+            return None, None
+        # AT-SPI WINDOW coordinates are the most consistent across GTK and Qt.
+        # Qt also reports SCREEN values relative to the window, so serving
+        # SCREEN first silently produces window-relative points.
+        window = component.get_extents(Atspi.CoordType.WINDOW)
+        if window.width > 0 and window.height > 0:
+            return [window.x, window.y, window.width, window.height], "window"
+        screen = component.get_extents(Atspi.CoordType.SCREEN)
+        if screen.width > 0 and screen.height > 0:
+            return [screen.x, screen.y, screen.width, screen.height], "screen"
+        return None, None
     except Exception:
-        return None
+        return None, None
 
 
 def _with_bounds(node, info: dict[str, Any]) -> dict[str, Any]:
     result = dict(info)
-    bounds = _bounds(node)
+    bounds, space = _bounds(node)
     if bounds:
         result["bounds"] = bounds
+        result["bounds_space"] = space
+    try:
+        value = node.get_value_iface()
+        if value:
+            result["value"] = value.get_current_value()
+            result["value_min"] = value.get_minimum_value()
+            result["value_max"] = value.get_maximum_value()
+    except Exception:
+        pass
     return result
 
 
@@ -217,7 +232,7 @@ def _score(info: dict[str, Any], role: str | None, name: str | None) -> float:
             return -1.0
         if wanted == current:
             score += 4.0
-        elif wanted in current or current in wanted:
+        elif wanted in current:
             score += 2.0
         else:
             return -1.0
@@ -269,6 +284,15 @@ def find(
     )
 
 
+def window_title(app_name: str) -> str | None:
+    """Return the first frame/dialog title for an AT-SPI application."""
+    app = _app(app_name)
+    for _, info in _walk(app, max_depth=3, counter=[0]):
+        if info["role"] in ("frame", "dialog", "window") and info["name"]:
+            return info["name"]
+    return None
+
+
 def _tokens(value: str) -> list[str]:
     return [
         token
@@ -317,8 +341,14 @@ def click(
 ) -> dict[str, Any]:
     node, info = find(app_name, role=role, name=name, node_id=node_id)
     actions = info.get("actions", [])
+    wanted = ("click", "press", "activate", "toggle")
     chosen = next(
-        (action for action in ("click", "press", "activate") if action in actions),
+        (
+            action
+            for candidate in wanted
+            for action in actions
+            if action.lower() == candidate
+        ),
         None,
     )
     if not chosen:
@@ -369,6 +399,56 @@ def set_text(
             {"target": info},
         ) from exc
     return {"target": info, "method": "atspi", "text": value}
+
+
+def set_value(
+    app_name: str,
+    value: float,
+    *,
+    role: str | None = None,
+    name: str | None = None,
+    node_id: str | None = None,
+) -> dict[str, Any]:
+    node, info = find(app_name, role=role, name=name, node_id=node_id)
+    try:
+        iface = node.get_value_iface()
+    except Exception:
+        iface = None
+    if not iface:
+        raise ToolError(
+            "action_not_supported",
+            "node has no value interface",
+            {"target": info},
+        )
+
+    low = float(iface.get_minimum_value())
+    high = float(iface.get_maximum_value())
+    if not (low <= value <= high):
+        raise ToolError(
+            "invalid_request",
+            f"value {value} is outside [{low}, {high}]",
+            {"target": _with_bounds(node, info)},
+        )
+
+    before = float(iface.get_current_value())
+    iface.set_current_value(float(value))
+    after = before
+    tolerance = max(1e-6, (high - low) * 1e-6)
+    for _ in range(10):
+        after = float(iface.get_current_value())
+        if abs(after - value) <= tolerance:
+            break
+        time.sleep(0.02)
+
+    return {
+        "target": _with_bounds(node, info),
+        "method": "atspi",
+        "requested": value,
+        "before": before,
+        "value": after,
+        "value_min": low,
+        "value_max": high,
+    }
 
 
 def wait(

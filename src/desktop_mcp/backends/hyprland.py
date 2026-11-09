@@ -32,8 +32,33 @@ def layers() -> dict[str, Any]:
     return json.loads(_run(["hyprctl", "-j", "layers"]))
 
 
+def layer_surfaces() -> list[dict[str, Any]]:
+    """Flatten layer-shell surfaces (bars, panels, lock screens)."""
+    result: list[dict[str, Any]] = []
+    for monitor, info in layers().items():
+        levels = info.get("levels", {}) if isinstance(info, dict) else {}
+        for level, surfaces in levels.items():
+            for surface in surfaces or []:
+                result.append(
+                    {
+                        "monitor": monitor,
+                        "level": int(level),
+                        "namespace": surface.get("namespace"),
+                        "x": surface.get("x"),
+                        "y": surface.get("y"),
+                        "width": surface.get("w"),
+                        "height": surface.get("h"),
+                    }
+                )
+    return result
+
+
 def active_workspace() -> dict[str, Any]:
     return json.loads(_run(["hyprctl", "-j", "activeworkspace"]))
+
+
+def monitors() -> list[dict[str, Any]]:
+    return json.loads(_run(["hyprctl", "-j", "monitors"]))
 
 
 def _matches(window: dict[str, Any], selector: str) -> bool:
@@ -153,6 +178,144 @@ def move_cursor(x: int, y: int) -> dict[str, Any]:
         _run(["hyprctl", "dispatch", "movecursor", str(int(x)), str(int(y))])
         method = "hyprctl movecursor"
     return {"method": method, "x": int(x), "y": int(y)}
+
+
+def _by_address(address: str) -> dict[str, Any]:
+    for window in clients():
+        if str(window.get("address")) == address:
+            return window
+    raise ToolError("window_not_found", f"no window with address {address!r}")
+
+
+def float_window(address: str) -> dict[str, Any]:
+    try:
+        _run(
+            [
+                "hyprctl",
+                "dispatch",
+                f'hl.dsp.window.float({{window="address:{address}", action="enable"}})',
+            ]
+        )
+        method = "hyprctl lua"
+    except ToolError:
+        _run(["hyprctl", "dispatch", "togglefloating", f"address:{address}"])
+        method = "hyprctl togglefloating"
+    _ensure_floating(address)
+    return {"method": method}
+
+
+def _ensure_floating(address: str) -> None:
+    window = _by_address(address)
+    if not window.get("floating"):
+        _run(["hyprctl", "dispatch", "togglefloating", f"address:{address}"])
+        window = _by_address(address)
+    if not window.get("floating"):
+        raise ToolError(
+            "action_not_supported",
+            "could not make the window floating",
+            {"window": _summary(window)},
+        )
+
+
+def resize(
+    address: str,
+    width: int,
+    height: int,
+    relative: bool = False,
+) -> dict[str, Any]:
+    if width <= 0 or height <= 0:
+        raise ToolError("invalid_request", "resize requires positive width and height")
+    if width < 30 or height < 30:
+        raise ToolError("invalid_request", "resize dimensions must be at least 30x30")
+
+    before = _by_address(address)
+    if before.get("fullscreen"):
+        raise ToolError(
+            "window_fullscreen",
+            "window is fullscreen; leave fullscreen before resizing",
+            {"window": _summary(before)},
+        )
+
+    auto_floated = not bool(before.get("floating"))
+    if auto_floated:
+        float_window(address)
+
+    lua = (
+        f'hl.dsp.window.resize({{window="address:{address}", '
+        f"x={int(width)}, y={int(height)}, relative={'true' if relative else 'false'}}})"
+    )
+    try:
+        _run(["hyprctl", "dispatch", lua])
+        method = "hyprctl lua"
+    except ToolError:
+        _run(
+            [
+                "hyprctl",
+                "dispatch",
+                "resizewindowpixel",
+                "exact",
+                str(int(width)),
+                str(int(height)),
+                f"address:{address}",
+            ]
+        )
+        method = "hyprctl resizewindowpixel"
+
+    after = _by_address(address)
+    return {
+        "method": method,
+        "auto_floated": auto_floated,
+        "before": _summary(before),
+        "after": _summary(after),
+    }
+
+
+def move(
+    address: str,
+    x: int,
+    y: int,
+    relative: bool = False,
+) -> dict[str, Any]:
+    before = _by_address(address)
+    if before.get("fullscreen"):
+        raise ToolError(
+            "window_fullscreen",
+            "window is fullscreen; leave fullscreen before moving",
+            {"window": _summary(before)},
+        )
+
+    auto_floated = not bool(before.get("floating"))
+    if auto_floated:
+        float_window(address)
+
+    lua = (
+        f'hl.dsp.window.move({{window="address:{address}", '
+        f"x={int(x)}, y={int(y)}, relative={'true' if relative else 'false'}}})"
+    )
+    try:
+        _run(["hyprctl", "dispatch", lua])
+        method = "hyprctl lua"
+    except ToolError:
+        _run(
+            [
+                "hyprctl",
+                "dispatch",
+                "movewindowpixel",
+                "exact",
+                str(int(x)),
+                str(int(y)),
+                f"address:{address}",
+            ]
+        )
+        method = "hyprctl movewindowpixel"
+
+    after = _by_address(address)
+    return {
+        "method": method,
+        "auto_floated": auto_floated,
+        "before": _summary(before),
+        "after": _summary(after),
+    }
 
 
 def wait_window(condition: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:

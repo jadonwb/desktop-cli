@@ -1,8 +1,9 @@
 """Screenshot capture through grim.
 
-Window capture uses the compositor's region geometry instead of grim's
-toplevel-capture mode. ``grim -T`` segfaults intermittently on this Hyprland
-build, and a compositor crash notification is worse than a clear error.
+Window capture uses the compositor's region geometry. ``grim -T`` is avoided:
+grim 1.5.0 dereferences a NULL output in its error path when Hyprland sends a
+toplevel capture failure, which segfaults the process. The fix is in grim master
+(work item #110) but not in any release yet.
 """
 
 from __future__ import annotations
@@ -58,6 +59,14 @@ def _workspace_id(window: dict[str, Any]) -> int | None:
 def _visible_on_active_workspace(window: dict[str, Any]) -> bool:
     if window.get("hidden"):
         return False
+    workspace = window.get("workspace")
+    if isinstance(workspace, dict):
+        name = str(workspace.get("name") or "")
+        if workspace.get("type") == "special" or name.startswith("special:"):
+            return any(
+                str(monitor.get("specialWorkspace", {}).get("name") or "") == name
+                for monitor in hyprland.monitors()
+            )
     window_workspace = _workspace_id(window)
     if window_workspace is None:
         return True
@@ -69,7 +78,8 @@ def capture_window(window: dict[str, Any]) -> dict[str, Any]:
     if not _visible_on_active_workspace(window):
         raise ToolError(
             "window_not_visible",
-            "window is not on the active workspace; focus it before capturing",
+            "window is not on the active workspace; focus it before capturing "
+            "(grim -T is disabled because grim 1.5.0 segfaults on capture failure)",
             {"window": hyprland.summary(window)},
         )
 

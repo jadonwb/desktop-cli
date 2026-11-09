@@ -14,21 +14,29 @@ control.
 
 Working and verified end to end:
 
-- `observe` — Hyprland windows, active window, AT-SPI tree, terminal text,
-  region screenshot
-- `act` — AT-SPI click/focus/text, pointer click/scroll/drag, keyboard input,
-  Hyprland focus/close/launch, Neovim RPC
+- `observe` — Hyprland windows, layer surfaces, active window, AT-SPI tree,
+  terminal text, region screenshot
+- `act` — AT-SPI click/focus/text/value, pointer click/scroll/drag, keyboard
+  input, Hyprland focus/close/launch/resize/move, Neovim RPC
 - `wait` — window exists/focused/gone, AT-SPI target, terminal text, desktop idle
-- `screenshot` — window region or arbitrary region via `grim -g`
+- `screenshot` — visible window region or arbitrary region via `grim -g`
 - `find` — AT-SPI role/name/id, natural-language description, Jev fallback
 
 Known gaps:
 
 - Jev needs a key before the visual fallback can resolve anything.
-- Window capture is region-based and requires the window to be on the active
-  workspace. See [Screenshots](#screenshots).
-- Quickshell/Omarchy bar widgets expose no AT-SPI children; use
-  `omarchy-shell` IPC where available.
+- Off-screen windows cannot be screenshotted. `grim -T` is disabled because grim
+  1.5.0 segfaults when Hyprland reports a toplevel capture failure; the fix is in
+  grim master but not in a released package. `find`/`act` focus a window first
+  when visual resolution needs pixels.
+- Wheel events are consumed by Hyprland's scrolling layout on this machine. Use
+  `set_value` on a scroll bar or slider, or keyboard keys, for precise scrolling.
+- AT-SPI `Component.grab_focus` fails on some GTK4 widgets; `act focus` falls
+  back to a pointer click at the widget bounds.
+- Quickshell registers with AT-SPI but exposes no child widgets. Use layer
+  observation plus pointer events, or its IPC handlers.
+- Qt apps need `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`; the server sets it for apps
+  it launches, but already-running apps need it in their own environment.
 
 ## Requirements
 
@@ -236,17 +244,20 @@ Static checks:
 uv run pytest
 ```
 
-Live checks (opens and closes test dialogs; sends a desktop notification first):
+Live checks (open and close test windows; each sends a desktop notification first):
 
 ```sh
-uv run python scripts/live_test.py
+uv run python scripts/live_test.py       # core: AT-SPI, pointer, keys, RPC
+uv run python scripts/advanced_test.py   # GTK fixture: typing, geometry, drags, values
+uv run python scripts/qml_test.py        # Qt Quick + Quickshell
+uv run python scripts/terminal_test.py   # tmux, WezTerm, btop TUI
 ```
 
-The script starts a fresh server over stdio and exercises: tool discovery,
-window observation, launch/wait, AT-SPI tree and click, window screenshot,
-pointer click, key injection, terminal text, Neovim RPC, missing Jev credentials,
-and wait timeouts. It uses unique window titles, closes its own dialogs, and
-restores the previously focused window.
+Optional test dependencies: `zenity`, `qml6` (Qt declarative), `quickshell`, and
+`btop`. The core server does not need them.
+
+The live scripts start a fresh server over stdio, use unique window titles,
+close their own windows, and restore the previously focused window.
 
 Manual checks for each layer:
 
@@ -286,7 +297,8 @@ rm -f /tmp/nvim-check.sock
 desktop(
   op: observe | act | wait | screenshot | find,
   app?, window?, include?,
-  action?, target?, to?, text?, key?, direction?, amount?,
+  action?, target?, to?, text?, key?, direction?, amount?, button?,
+  value?, width?, height?, x?, y?, relative?, force_pointer?,
   condition?, timeout_ms?, max_depth?,
   args?, region?, duration_ms?, server?, expression?
 )
@@ -298,12 +310,16 @@ return values, and error model.
 Quick examples:
 
 ```jsonc
-{"op":"observe","include":["windows","tree"],"app":"zenity"}
+{"op":"observe","include":["windows","layers","tree"],"app":"zenity"}
 {"op":"act","action":"click","target":{"role":"button","name":"OK"}}
 {"op":"act","action":"type","target":{"role":"textbox","name":"Search"},"text":"hello"}
 {"op":"act","action":"key","key":"ctrl+shift+t"}
 {"op":"act","action":"scroll","direction":"down","target":{"x":640,"y":400}}
 {"op":"act","action":"drag","target":{"x":100,"y":100},"to":{"x":400,"y":300}}
+{"op":"act","action":"resize","window":"desktop-mcp-qml-fixture","width":700,"height":600}
+{"op":"act","action":"move","window":"desktop-mcp-qml-fixture","x":250,"y":150}
+{"op":"act","action":"set_value","app":"ui_fixture.py","target":{"role":"slider","name":"Level"},"value":75}
+{"op":"act","action":"click","app":"Qml Runtime","target":{"role":"button","name":"Canvas target"},"force_pointer":true}
 {"op":"wait","condition":{"kind":"window","title":"Settings"},"timeout_ms":5000}
 {"op":"screenshot","window":"org.wezfurlong.wezterm"}
 {"op":"find","app":"zenity","target":{"description":"the OK button"}}
@@ -312,14 +328,15 @@ Quick examples:
 
 ## Screenshots
 
-Window capture uses `grim -g` with the window's layout geometry. It requires the
-window to be on the active workspace, and the result includes whatever overlaps
-that rectangle.
+Window capture uses `grim -g` with the window's layout geometry. The window must
+be on the active workspace, and the result includes whatever overlaps that
+rectangle.
 
-`grim -T` is deliberately not used: it segfaults intermittently on this
-Hyprland/grim combination and triggers a desktop crash notification. When a
-visual target lives on another workspace, `find`/`act` focus that window first,
-then capture the active region.
+`grim -T` is disabled on purpose. grim 1.5.0 dereferences a NULL output in its
+toplevel-capture error path when Hyprland reports a failure, which segfaults the
+process. The fix is in grim master (work item #110) but not in any released
+package yet. When a visual target lives on another workspace, `find` and the
+description path of `act` focus that window first, then capture the region.
 
 For a cropped visual assertion, pass an explicit region:
 
@@ -336,11 +353,52 @@ For a cropped visual assertion, pass an explicit region:
 | widget tree, roles, states, actions | AT-SPI over D-Bus |
 | keys and text | `wtype` |
 | pointer click, wheel, drag | `ydotool` |
-| screenshots | `grim -g` |
+| screenshot | `grim -g` |
 | terminal text | WezTerm CLI, then `tmux capture-pane` |
 | Neovim state and commands | `nvim --server --remote-expr` / `--remote-send` |
 | missing visual target | Jev `Box` + `Noul` on a window screenshot |
 | Omarchy shell/panel | `omarchy-shell` IPC (not wrapped yet) |
+
+## Qt, Qt Quick, and Quickshell
+
+Qt exposes AT-SPI only when accessibility is forced on:
+
+```sh
+QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 qml6 app.qml
+```
+
+With that set, a Qt Quick app exposes named text fields, buttons, check boxes,
+combo boxes, sliders, and scroll bars. A plain `Rectangle` with
+`Accessible.name` and `Accessible.role` appears as a button, but its AT-SPI
+`Press` action does not run a QML `TapHandler`. Use `force_pointer: true` for
+those controls; `find` returns a `point` computed from the window-relative
+bounds.
+
+Quickshell registers with AT-SPI as an application but exposes **no child
+widgets**, even with Qt accessibility on. Its windows are layer-shell surfaces,
+not Hyprland clients, so use:
+
+```jsonc
+{"op":"observe","include":["layers"]}
+```
+
+to get their namespace and geometry, then pointer clicks at those coordinates,
+or the shell's own IPC (`qs ipc ...`, `omarchy-shell ...`). The test fixture in
+`scripts/quickshell-fixture` demonstrates both paths.
+
+## Terminal and TUI work
+
+Terminal text is exact and cheap:
+
+- `observe include=["text"]` returns the active WezTerm pane by default.
+- Pass a WezTerm pane id, title, tab, or cwd as `app=` to select a pane.
+- Pass a tmux session name as `app=` to use `tmux capture-pane`.
+- `wait` with `condition.kind="text"` polls terminal text instead of sleeping.
+
+Keyboard input goes through `wtype`; use `act type` for text and `act key` for
+keys or combinations. Full-screen TUIs work the same way, but wheel events are
+unreliable under Hyprland's scrolling layout; use `set_value` on a scroll bar or
+the TUI's own keys.
 
 ## Troubleshooting
 
@@ -352,7 +410,12 @@ For a cropped visual assertion, pass an explicit region:
 | `backend_unavailable: ydotool` | Install `ydotool` and start `ydotool.service`. |
 | `ydotool failed: ... ydotoold` | The daemon is not running, or the user cannot write `/dev/uinput`. Check group membership and the user service. |
 | Pointer click does not act | Verify `hyprctl cursorpos` after `move`; the cursor must be over the visible window. Focus the window first. |
-| `window_not_visible` from screenshot/find | The window is on another workspace. Focus it first, or let `find`/`act` do it. |
+| Wheel scroll does nothing | Hyprland's scrolling layout consumes wheel events. Use `set_value` on a scroll bar or slider, or send PageDown/Home/End keys. |
+| Qt app has an empty accessibility tree | Start it with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`. The server sets this for apps it launches. |
+| Quickshell app has no AT-SPI children | Expected. Use `observe include=["layers"]` plus pointer events, or the shell IPC. |
+| A custom QML item ignores AT-SPI `Press` | Pass `force_pointer: true`; `find` returns the widget point. |
+| `screenshot` returns a black or overlay-filled image | The window is partially obscured; focus it first, or capture an explicit region. |
+| `window_not_visible` from screenshot/find | The window is on another workspace. `find`/`act` focus it automatically; for `screenshot`, focus it first. |
 | `timeout` waiting for a window | Check the condition selector. `wait` polls `hyprctl clients` every 50 ms. |
 | `low_confidence` from Jev | Presence probability is below the threshold. Re-capture at a larger size, or use a semantic target. |
 | `backend_unavailable: Jev is not configured` | Set `TYPESAFE_API_KEY` in the MCP environment or the config file. |
@@ -405,5 +468,11 @@ src/desktop_mcp/
     nvim.py        nvim --server RPC
     jev.py         Box/Noul visual fallback
 scripts/
-  live_test.py     end-to-end MCP check against real windows
+  live_test.py       core MCP check against real windows
+  advanced_test.py   GTK fixture: typing, geometry, drags, values
+  qml_test.py        Qt Quick and Quickshell checks
+  terminal_test.py   tmux / WezTerm / btop checks
+  ui_fixture.py      GTK4 test fixture
+  ui_fixture.qml     Qt Quick test fixture
+  quickshell-fixture/  standalone Quickshell panel + IPC fixture
 ```

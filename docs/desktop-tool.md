@@ -7,14 +7,22 @@ desktop(
   op: "observe" | "act" | "wait" | "screenshot" | "find",
   app?: string,
   window?: string,
-  include?: ("windows"|"tree"|"text"|"screenshot")[],
-  action?: "click"|"type"|"key"|"scroll"|"focus"|"close"|"launch"|"touch"|"drag"|"rpc",
+  include?: ("windows"|"layers"|"tree"|"text"|"screenshot")[],
+  action?: "click"|"type"|"key"|"scroll"|"focus"|"close"|"launch"|"touch"|"drag"|"resize"|"move"|"set_value"|"rpc",
   target?: { id?, role?, name?, description?, x?, y? },
   to?: { x, y },
   text?: string,
   key?: string,
   direction?: "up"|"down"|"left"|"right",
   amount?: integer,
+  button?: "left"|"right"|"middle"|"side"|"extra",
+  value?: number,
+  width?: integer,
+  height?: integer,
+  x?: integer,
+  y?: integer,
+  relative?: boolean,
+  force_pointer?: boolean,
   condition?: { kind: "window"|"tree"|"text"|"idle", ... },
   timeout_ms?: integer,
   max_depth?: integer,
@@ -35,10 +43,11 @@ The model sees only this tool. It never chooses between AT-SPI, Hyprland,
 
 Returns a compact snapshot. Default includes windows and the active window.
 Add `include: ["tree"]` for an app's accessibility tree, `"text"` for terminal
-text, and `"screenshot"` for a capture path.
+text, `"layers"` for layer-shell surfaces (bars, panels), and `"screenshot"` for
+a capture path.
 
 ```jsonc
-{"op":"observe","include":["windows","tree"],"app":"zenity"}
+{"op":"observe","include":["windows","layers","tree"],"app":"zenity"}
 ```
 
 Result:
@@ -76,8 +85,21 @@ the server re-resolves them against the current tree and rejects stale IDs.
 {"op":"act","action":"click","target":{"x":640,"y":360}}
 {"op":"act","action":"scroll","direction":"down","amount":3,"target":{"x":640,"y":400}}
 {"op":"act","action":"drag","target":{"x":100,"y":100},"to":{"x":400,"y":300},"duration_ms":250}
+{"op":"act","action":"resize","window":"desktop-mcp-qml-fixture","width":700,"height":600}
+{"op":"act","action":"move","window":"desktop-mcp-qml-fixture","x":250,"y":150}
+{"op":"act","action":"set_value","app":"ui_fixture.py","target":{"role":"slider","name":"Level"},"value":75}
+{"op":"act","action":"click","app":"Qml Runtime","target":{"role":"button","name":"Canvas target"},"force_pointer":true}
 {"op":"act","action":"rpc","expression":"g:colors_name"}
 ```
+
+`resize` and `move` make a tiled window floating first and report
+`auto_floated`. Coordinates are layout coordinates; negative values are allowed
+for multi-monitor layouts. `set_value` uses the AT-SPI `Value` interface and
+returns `requested`, `before`, `value`, `value_min`, and `value_max`.
+
+`force_pointer` bypasses a semantic AT-SPI action and clicks the widget's
+computed center. Use it for custom QML items whose `Press` action does not run
+the real handler, and for controls with no action at all.
 
 Target resolution order:
 
@@ -91,15 +113,18 @@ Backend order:
 
 | Action | First | Fallback |
 | --- | --- | --- |
-| click | AT-SPI `click` action | `ydotool` pointer at the target or Jev box center |
+| click | AT-SPI click/press/toggle action | `ydotool` pointer at the target or Jev box center |
 | type | AT-SPI `set_text` / focus + `wtype` | `wtype` |
 | key | `wtype -M/-k` (modifiers via `+`) | — |
-| focus | Hyprland `hl.dsp.focus`, legacy `focuswindow` | AT-SPI focus |
+| focus | Hyprland `hl.dsp.focus`, legacy `focuswindow` | AT-SPI focus, then pointer click at bounds |
 | close | Hyprland `hl.dsp.window.close`, legacy `closewindow` | AT-SPI `window.close` |
 | launch | direct `Popen` with argv, detached | — |
-| scroll | `ydotool mousemove --wheel` | — |
+| scroll | `ydotool mousemove --wheel` | AT-SPI `set_value` on a scroll bar is more reliable |
 | touch | mapped to a left pointer click | — |
 | drag | Hyprland cursor warp + `ydotool` button down/up | — |
+| resize | Hyprland `hl.dsp.window.resize`, legacy `resizewindowpixel` | — |
+| move | Hyprland `hl.dsp.window.move`, legacy `movewindowpixel` | — |
+| set_value | AT-SPI `Value.set_current_value` | — |
 | rpc | `nvim --server --remote-expr` | — |
 
 Return:
@@ -132,11 +157,13 @@ window set have not changed for `value` milliseconds (default 300).
 {"op":"screenshot","region":{"x":0,"y":0,"width":400,"height":300}}
 ```
 
-Returns a local path plus geometry. Window capture uses the window's layout
-region via `grim -g` and requires the window to be on the active workspace.
-`grim -T` is not used because it segfaults intermittently. Screenshots are for
-visual assertions and for widgets that have no AT-SPI node. Do not use them for
-navigation when a tree target exists.
+Returns a local path plus geometry. Window capture uses `grim -g` with the
+window's layout region and requires the window to be on the active workspace.
+`grim -T` is disabled because grim 1.5.0 segfaults in its toplevel-capture error
+path; the fix is in grim master but not released. `find`/`act` focus a window
+first when visual resolution needs pixels. Screenshots are for visual assertions
+and for widgets that have no AT-SPI node. Do not use them for navigation when a
+tree target exists.
 
 ### `find`
 
@@ -150,9 +177,13 @@ match.
 Result:
 
 ```jsonc
-{"ok":true,"op":"find","data":{"target":{"id":"0/0/0/1/1","role":"button","name":"OK","bounds":[0,0,252,44]},"method":"atspi-describe","confidence":1.0}}
+{"ok":true,"op":"find","data":{"target":{"id":"0/0/0/1/1","role":"button","name":"OK","bounds":[0,0,252,44],"bounds_space":"window","value":0,"value_min":0,"value_max":100},"method":"atspi-describe","confidence":1.0,"point":[640,360]}}
 {"ok":true,"op":"find","data":{"target":{"box":{"left":0.44,"top":0.25,"right":0.84,"bottom":0.82},"window":{...}},"method":"jev","confidence":0.92,"point":[640,360],"screenshot":"/tmp/desktop-mcp/....png"}}
 ```
+
+`point` is an absolute layout coordinate computed from the window geometry and
+the target's `bounds`. `bounds_space` is `window` for GTK/Qt and `screen` only
+when a toolkit reports true screen coordinates.
 
 Jev is never exposed as a separate tool. It is a resolver inside `find` and the
 `description` path of `act`. Every Box question is paired with a Noul presence
@@ -180,6 +211,9 @@ does not expose the target. Use `x`/`y` only as a last resort.
 {"ok":false,"reason":"stale_target","message":"id no longer resolves; call observe again"}
 {"ok":false,"reason":"window_not_visible","message":"window is not on the active workspace; focus it before capturing"}
 {"ok":false,"reason":"backend_unavailable","message":"ydotool is not installed"}
+{"ok":false,"reason":"action_not_supported","message":"node has no value interface","target":{...}}
+{"ok":false,"reason":"invalid_request","message":"value 500.0 is outside [0.0, 100.0]"}
+{"ok":false,"reason":"window_fullscreen","message":"window is fullscreen; leave fullscreen before resizing"}
 {"ok":false,"reason":"timeout","message":"no window matched class 'zenity' within 5000 ms"}
 {"ok":false,"reason":"low_confidence","message":"Jev presence confidence 0.41 is below threshold 0.55","box":{...}}
 ```
@@ -192,8 +226,9 @@ than parse prose.
 | Need | Backend |
 | --- | --- |
 | window list, active window, workspace | Hyprland `hyprctl -j` |
-| focus, close, cursor warp | Hyprland Lua dispatchers, legacy fallback |
-| widget tree, roles, names, states, actions | AT-SPI over D-Bus |
+| layer-shell surfaces (bars, panels) | Hyprland `hyprctl -j layers` |
+| focus, close, cursor warp, resize, move | Hyprland Lua dispatchers, legacy fallback |
+| widget tree, roles, names, states, actions, values | AT-SPI over D-Bus |
 | keys and text | `wtype` |
 | pointer, wheel, drag | `ydotool` |
 | screenshot | `grim -g` |
@@ -201,6 +236,18 @@ than parse prose.
 | Neovim state and commands | `nvim --server` RPC |
 | Omarchy shell/panel | `omarchy-shell` IPC (not wrapped yet) |
 | missing visual target | Jev `Box` + `Noul` |
+
+## Qt Quick and Quickshell
+
+Qt exposes AT-SPI only with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`. With it set,
+Qt Quick controls expose text fields, buttons, check boxes, combo boxes,
+sliders, and scroll bars. A custom `Rectangle` with `Accessible.name` and
+`Accessible.role` appears as a button, but its AT-SPI `Press` action does not run
+a QML `TapHandler`; use `force_pointer: true` for that case.
+
+Quickshell registers as an AT-SPI application but exposes no child widgets. Its
+windows are layer-shell surfaces. Use `observe include=["layers"]` for geometry,
+then pointer events or the shell's IPC (`qs ipc`, `omarchy-shell`).
 
 ## Non-goals
 
