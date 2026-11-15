@@ -32,7 +32,7 @@ def test_release_dry_run_skips_native_tools(tmp_path):
     native = release / "native/input"
     native.mkdir(parents=True)
     (native / "Cargo.toml").touch()
-    wheel = release / "desktop_mcp-0.1.4-py3-none-any.whl"
+    wheel = release / "desktop_mcp-0.2.0-py3-none-any.whl"
     wheel.touch()
     wheelhouse = release / "wheelhouse"
     wheelhouse.mkdir()

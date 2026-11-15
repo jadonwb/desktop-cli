@@ -2,7 +2,7 @@
 # Build from a release tarball. For AUR, replace source= with the release URL
 # and set the real sha256sums.
 pkgname=desktop-mcp
-pkgver=0.1.4
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="One MCP tool for observing and controlling the local Hyprland desktop"
 arch=('x86_64' 'aarch64')

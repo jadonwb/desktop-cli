@@ -192,7 +192,6 @@ def _config_permissions() -> list[dict[str, Any]]:
     checks = []
     for label, path in (
         ("config:permissions", config.config_file()),
-        ("config:legacy-permissions", config.legacy_env_file()),
     ):
         if not path.exists():
             checks.append(_check(label, True, required=False, detail="not present"))

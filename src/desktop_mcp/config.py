@@ -4,8 +4,7 @@ Resolution order, highest priority first:
 
 1. Process environment (normal for MCP client `environment` blocks and shells).
 2. ``$XDG_CONFIG_HOME/desktop-mcp/config.json`` (mode 0600 recommended).
-3. Legacy ``~/.config/desktop-mcp/env`` key=value file.
-4. A user-configured credential command (``typesafe_api_key_command``).
+3. A user-configured credential command (``typesafe_api_key_command``).
 
 The tool has no built-in keyring, 1Password, or dotfile dependency. Anyone can
 provide the key through the environment, a config file, or their own command
@@ -56,10 +55,6 @@ def config_file() -> Path:
     return config_dir() / "config.json"
 
 
-def legacy_env_file() -> Path:
-    return config_dir() / "env"
-
-
 def _coerce(key: str, value: Any) -> Any:
     default = DEFAULTS[key]
     if isinstance(default, bool):
@@ -93,22 +88,6 @@ def _read_json(path: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
-
-
-def _read_env_file(path: Path) -> dict[str, str]:
-    if not path.is_file():
-        return {}
-    values: dict[str, str] = {}
-    try:
-        for line in path.read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            values[key.strip()] = value.strip().strip("'\"")
-    except OSError:
-        return {}
-    return values
 
 
 MAX_SECRET_BYTES = 4096
@@ -162,11 +141,6 @@ def settings() -> dict[str, Any]:
         if key in file_data:
             result[key] = _coerce(key, file_data[key])
 
-    legacy = _read_env_file(legacy_env_file())
-    for env_key, key in ENV_KEYS.items():
-        if env_key in legacy:
-            result[key] = _coerce(key, legacy[env_key])
-
     for env_key, key in ENV_KEYS.items():
         value = os.environ.get(env_key)
         if value:
@@ -189,8 +163,8 @@ def key_status() -> dict[str, Any]:
     """Report whether a TypeSafe key is available and where it came from.
 
     Never returns the key or the credential command. The order matches
-    :func:`settings`: process environment, JSON config, legacy env file, then
-    the user-configured command.
+    :func:`settings`: process environment, JSON config, then the
+    user-configured command.
     """
     data = settings()
     command_configured = bool(data["typesafe_api_key_command"])
@@ -205,8 +179,6 @@ def key_status() -> dict[str, Any]:
         source = "environment"
     elif str(_read_json(config_file()).get("typesafe_api_key") or "").strip():
         source = "config_file"
-    elif ENV_KEYS["TYPESAFE_API_KEY"] in _read_env_file(legacy_env_file()):
-        source = "legacy_env"
     else:
         source = "command"
 

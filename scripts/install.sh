@@ -84,7 +84,6 @@ while (($#)); do
   case "$1" in
     --check) CHECK_ONLY=1 ;;
     --dry-run) DRY_RUN=1 ;;
-    --yes|-y) : ;;  # accepted for compatibility; the installer has no prompts
     --offline) OFFLINE=yes ;;
     --online) OFFLINE=no ;;
     --skip-packages|--no-system) SKIP_PACKAGES=1 ;;

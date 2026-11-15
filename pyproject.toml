@@ -1,6 +1,6 @@
 [project]
 name = "desktop-mcp"
-version = "0.1.4"
+version = "0.2.0"
 description = "One MCP tool for observing and controlling the local Hyprland desktop"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -33,15 +33,6 @@ def test_env_beats_config_file(monkeypatch, tmp_path):
     assert data["jev_min_confidence"] == 0.9
 
 
-def test_legacy_env_file(monkeypatch, tmp_path):
-    _isolate(monkeypatch, tmp_path)
-    directory = tmp_path / "desktop-mcp"
-    directory.mkdir()
-    (directory / "env").write_text("TYPESAFE_API_KEY=from-legacy\n")
-    config.settings.cache_clear()
-    assert config.settings()["typesafe_api_key"] == "from-legacy"
-
-
 def test_command_provider_fills_a_missing_key(monkeypatch, tmp_path):
     _isolate(monkeypatch, tmp_path)
     monkeypatch.setenv("TYPESAFE_API_KEY_COMMAND", "my-secret-tool read typesafe")
