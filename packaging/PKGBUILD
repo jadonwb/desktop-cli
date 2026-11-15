@@ -5,7 +5,7 @@ pkgname=desktop-mcp
 pkgver=0.1.4
 pkgrel=1
 pkgdesc="One MCP tool for observing and controlling the local Hyprland desktop"
-arch=('any')
+arch=('x86_64' 'aarch64')
 url="https://example.invalid/desktop-mcp"
 license=('custom')
 depends=(
@@ -15,19 +15,18 @@ depends=(
   hyprland
   grim
   wtype
-  ydotool
-  imagemagick
+  wayland
   python-mcp
   python-httpx
   python-pydantic
+  python-pillow
 )
 optdepends=(
-  'wezterm: terminal text capture'
-  'tmux: terminal text capture fallback'
-  'neovim: action=rpc'
+  'wf-recorder: recording UI tests'
+  'ffmpeg: media inspection and frame extraction'
   'libnotify: desktop notifications'
 )
-makedepends=(python-build python-installer python-hatchling)
+makedepends=(python-build python-installer python-hatchling rust pkgconf)
 install="$pkgname.install"
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')

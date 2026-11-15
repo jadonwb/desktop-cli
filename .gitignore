@@ -8,3 +8,4 @@ dist/
 build/
 *.egg-info/
 packaging/ydotool-backport/out/
+native/input/target/

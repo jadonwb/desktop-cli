@@ -7,7 +7,8 @@
 - Prefer semantic targets (`role`, `name`, `id`) before coordinates or vision.
 - Keep `observe` compact and cheap. Never return the whole accessibility tree
   unless `include: ["tree"]` asks for it.
-- Screenshots are for visual assertions and missing widgets, not navigation.
+- Use accessibility for direct control/state access where available. Use the
+  local screenshot loop for navigation and input where accessibility is absent.
 - Never add arbitrary shell execution. `launch` takes an argv list.
 - Return structured errors: `{"ok": false, "reason": "...", "message": "..."}`.
 - Tests: `uv run pytest`.
@@ -19,11 +20,11 @@
 
 - `desktop` is the only action surface. Do not add tools for individual
   backends or apps.
-- The intended loop is: one `observe`, then one Code Mode `execute` block
-  calling `desktop` several times for the act, wait, and final observe steps.
-  Avoid one model round trip per click.
-- Prefer `role` + `name` or a tree `id` over coordinates. Use `description`
-  only when the tree has no match.
+- For multi-step automation, write one Markdown mission and call `op=run`.
+  Jev selects bounded actions locally. Use status/cancel/resume for lifecycle.
+  Keep the calling model outside the action loop.
+- Prefer `role` + `name` or a tree `id` when it identifies the relevant control.
+  Ground visual input against fresh screenshots when semantic access is absent.
 - Use `set_value` for sliders and scroll bars. Use `wait` conditions instead of
   sleeps. Use `force_pointer` for custom QML controls whose AT-SPI action does
   nothing.

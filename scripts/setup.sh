@@ -4,7 +4,7 @@
 #   scripts/setup.sh            install host packages, create the venv, run doctor
 #   scripts/setup.sh --check    only run the doctor (no changes)
 #   scripts/setup.sh --no-system  skip host package installation
-#   scripts/setup.sh --with-optional  include terminal/editor helpers
+#   scripts/setup.sh --with-optional  include recording tools
 #   scripts/setup.sh --with-dev  install pytest and the dev extras
 #
 # The tool is intentionally provider-agnostic about credentials. This script
@@ -49,33 +49,45 @@ fi
 
 if (( INSTALL_SYSTEM )); then
   if command -v pacman >/dev/null 2>&1; then
-    packages=(python uv python-gobject at-spi2-core grim wtype ydotool imagemagick libnotify)
+    packages=(python uv python-gobject at-spi2-core grim wtype libnotify rust pkgconf wayland)
     if (( WITH_OPTIONAL )); then
-      packages+=(wezterm tmux neovim jq)
+      packages+=(wf-recorder ffmpeg jq)
     fi
     echo "Installing host packages with pacman: ${packages[*]}"
     sudo pacman -S --needed "${packages[@]}"
   elif command -v apt-get >/dev/null 2>&1; then
-    packages=(python3 python3-gi gir1.2-atspi-2.0 at-spi2-core grim wtype ydotool imagemagick libnotify-bin)
+    packages=(python3 python3-venv python3-gi gir1.2-atspi-2.0 at-spi2-core grim wtype libnotify-bin pkg-config libwayland-dev)
     if (( WITH_OPTIONAL )); then
-      packages+=(wezterm tmux neovim jq)
+      packages+=(wf-recorder ffmpeg jq)
     fi
     echo "Installing host packages with apt: ${packages[*]}"
     sudo apt-get update
     sudo apt-get install -y "${packages[@]}"
   elif command -v dnf >/dev/null 2>&1; then
-    packages=(python3 python3-gobject at-spi2-core grim wtype ydotool ImageMagick libnotify)
+    packages=(python3 python3-gobject at-spi2-core grim wtype libnotify cargo rust pkgconf-pkg-config wayland-devel)
     if (( WITH_OPTIONAL )); then
-      packages+=(wezterm tmux neovim jq)
+      packages+=(wf-recorder ffmpeg jq)
     fi
     echo "Installing host packages with dnf: ${packages[*]}"
     sudo dnf install -y "${packages[@]}"
   else
     echo "No supported package manager found." >&2
     echo "Install these host dependencies manually:" >&2
-    echo "  python3, PyGObject/Atspi, at-spi2-core, Hyprland, grim, wtype, ydotool, ImageMagick" >&2
+    echo "  python3, PyGObject/Atspi, at-spi2-core, Hyprland, grim, wtype, Rust/Cargo, Wayland development headers," >&2
     exit 1
   fi
+fi
+
+# Resolve the current user's rustup before changing the project environment.
+export PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v rustc >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1; then
+  echo "Rust/Cargo 1.86+ are required; install with rustup, then rerun." >&2
+  exit 1
+fi
+rust_version="$(rustc --version | cut -d' ' -f2)"
+if [[ "$(printf '%s\n' 1.86 "$rust_version" | sort -V | head -1)" != 1.86 ]]; then
+  echo "Rust 1.86+ is required; install a current toolchain with rustup, then rerun." >&2
+  exit 1
 fi
 
 if ! command -v uv >/dev/null 2>&1; then
@@ -98,17 +110,7 @@ if (( WITH_DEV )); then
 fi
 uv sync "${sync_args[@]}"
 
-# ydotool needs its user daemon and /dev/uinput access.
-if command -v systemctl >/dev/null 2>&1; then
-  systemctl --user enable --now ydotool.service 2>/dev/null || true
-fi
-if ! id -nG "${USER:-$(id -un)}" | tr ' ' '\n' | grep -qx input; then
-  echo
-  echo "WARN: ${USER:-$(id -un)} is not in the 'input' group."
-  echo "      ydotool needs /dev/uinput access. Run:"
-  echo "        sudo usermod -aG input ${USER:-$(id -un)}"
-  echo "      then log out and back in."
-fi
+cargo build --release --locked --manifest-path "$ROOT/native/input/Cargo.toml"
 
 echo
 doctor_status=0

@@ -1,7 +1,7 @@
 """Session environment for MCP servers.
 
 MCP stdio only inherits a small safe environment (HOME, PATH, USER, ...).
-Hyprland, Wayland, D-Bus, terminals, and desktop tools need more. Fill in the
+Hyprland, Wayland, D-Bus, and desktop tools need more. Fill in the
 missing session variables from the running user session.
 
 Credentials and tunables are handled by :mod:`desktop_mcp.config`, not here.
@@ -54,14 +54,9 @@ def ensure_session_env() -> dict[str, str]:
     if wayland:
         os.environ.setdefault("WAYLAND_DISPLAY", wayland)
 
-    wezterm_socket = Path(runtime) / "wezterm" / "sock"
-    if wezterm_socket.exists():
-        os.environ.setdefault("WEZTERM_UNIX_SOCKET", str(wezterm_socket))
-
     return {
         "XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"],
         "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
         "HYPRLAND_INSTANCE_SIGNATURE": os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""),
         "WAYLAND_DISPLAY": os.environ.get("WAYLAND_DISPLAY", ""),
-        "WEZTERM_UNIX_SOCKET": os.environ.get("WEZTERM_UNIX_SOCKET", ""),
     }

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import time
+import asyncio
+import math
+import os
 from typing import Any
 
-from .backends import atspi, capture, hyprland, input, jev, nvim, terminals
+from .backends import atspi, capture, hyprland, input, jev
 from .env import ensure_session_env
 from .errors import ToolError
 from .schema import OPS
@@ -93,7 +96,7 @@ def _info_point(info: dict[str, Any], window: dict[str, Any]) -> tuple[int, int]
     return x + width // 2, y + height // 2
 
 
-def _box_center(window: dict[str, Any], box: dict[str, Any]) -> tuple[int, int]:
+def _box_center(window: dict[str, Any], box: dict[str, Any], anchor: str = 'center') -> tuple[int, int]:
     at = window.get("at") or [0, 0]
     size = window.get("size") or [0, 0]
     if not (isinstance(at, list) and isinstance(size, list)) or len(at) < 2 or len(size) < 2:
@@ -103,8 +106,16 @@ def _box_center(window: dict[str, Any], box: dict[str, Any]) -> tuple[int, int]:
     right = float(box.get("right", 0.0))
     top = float(box.get("top", 0.0))
     bottom = float(box.get("bottom", 0.0))
-    x = int(at[0] + ((left + right) / 2) * size[0])
-    y = int(at[1] + ((top + bottom) / 2) * size[1])
+    if not all(math.isfinite(v) for v in (left, right, top, bottom)) or not (
+        0 <= left < right <= 1 and 0 <= top < bottom <= 1
+    ):
+        raise ToolError("invalid_request", "visual box must be finite and contained in the captured window")
+    if anchor not in ('center', 'left', 'right', 'top', 'bottom'):
+        raise ToolError('backend_error', 'unknown visual destination anchor')
+    relative_x = left if anchor == 'left' else right if anchor == 'right' else (left+right)/2
+    relative_y = top if anchor == 'top' else bottom if anchor == 'bottom' else (top+bottom)/2
+    x = min(at[0]+size[0]-1, int(at[0] + relative_x * size[0]))
+    y = min(at[1]+size[1]-1, int(at[1] + relative_y * size[1]))
     return x, y
 
 
@@ -165,6 +176,8 @@ def _tree_summary(tree: list[dict[str, Any]], app: str, active: dict[str, Any] |
 
 def observe(args: dict[str, Any]) -> dict[str, Any]:
     include = set(args.get("include") or ["windows"])
+    if "text" in include:
+        raise ToolError("invalid_request", "terminal text capture has been removed")
     windows = hyprland.clients()
     active = hyprland.active()
     selector = args.get("window") or args.get("app")
@@ -193,6 +206,7 @@ def observe(args: dict[str, Any]) -> dict[str, Any]:
                     app,
                     int(args.get("max_depth") or 8),
                     int(args.get("max_nodes") or 200),
+                    rich=bool(args.get("rich_tree")),
                 )
                 data["summary"] = _tree_summary(data["tree"], app, data["active"])
             except ToolError as exc:
@@ -205,12 +219,6 @@ def observe(args: dict[str, Any]) -> dict[str, Any]:
                     except ToolError:
                         apps = []
                 data["apps"] = apps or []
-
-    if "text" in include:
-        try:
-            data["text"] = terminals.text(str(selector) if selector else None)
-        except ToolError as exc:
-            data["text_error"] = exc.message
 
     if "screenshot" in include:
         if selector:
@@ -304,7 +312,7 @@ def _focus_target(
     input.click(*point)
     return {
         "target": info,
-        "method": "hyprland+ydotool",
+        "method": "hyprland+wayland-virtual-pointer",
         "point": point,
         "window": raised.get("window"),
     }
@@ -371,7 +379,7 @@ def _click_info(
             raise
         return {
             "action": "click",
-            "method": "atspi+ydotool",
+            "method": "atspi+wayland-virtual-pointer",
             "point": point,
             "find": rich,
             "click": input.click(*point),
@@ -379,6 +387,8 @@ def _click_info(
 
 
 def act(args: dict[str, Any]) -> dict[str, Any]:
+    from .isolation import check_boundary
+    check_boundary()
     action = args.get("action")
     target = _target(args)
 
@@ -461,6 +471,13 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
         direction = str(args.get("direction") or "down")
         target_x = target.get("x")
         target_y = target.get("y")
+        if target_x is None and target_y is None and any(target.get(k) for k in ("id", "role", "name")):
+            _, info = atspi.find(_require_app(args, target), role=target.get("role"),
+                                 name=target.get("name"), node_id=target.get("id"))
+            point = _info_point(info, _window(args, target))
+            if point is None:
+                raise ToolError("target_not_found", "scroll target has no usable bounds")
+            target_x, target_y = point
         return input.scroll(
             direction,
             int(args.get("amount") or 3),
@@ -569,12 +586,6 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
         argv = [str(app), *[str(value) for value in (args.get("args") or [])]]
         return hyprland.launch(argv)
 
-    if action == "rpc":
-        return nvim.call(
-            str(args.get("expression") or ""),
-            str(args["server"]) if args.get("server") else None,
-        )
-
     raise ToolError("invalid_request", f"unknown action {action!r}")
 
 
@@ -629,34 +640,13 @@ def wait(args: dict[str, Any]) -> dict[str, Any]:
             timeout_ms=timeout_ms,
         )
 
-    if kind == "text":
-        value = condition.get("value")
-        if not value:
-            raise ToolError("invalid_request", "wait/text requires condition.value")
-        selector = condition.get("app") or condition.get("class") or condition.get("title")
-        started = time.monotonic()
-        deadline = started + timeout_ms / 1000
-        while time.monotonic() < deadline:
-            try:
-                snapshot = terminals.text(str(selector) if selector else None)
-            except ToolError:
-                snapshot = None
-            if snapshot and str(value) in snapshot.get("text", ""):
-                return {
-                    "matched": True,
-                    "elapsed_ms": int((time.monotonic() - started) * 1000),
-                    "backend": snapshot.get("backend"),
-                }
-            time.sleep(0.1)
-        raise ToolError("timeout", f"text {value!r} did not appear within {timeout_ms} ms")
-
     if kind == "idle":
         return _wait_idle(condition, timeout_ms)
 
     raise ToolError(
         "invalid_request",
         f"unknown wait condition {kind!r}",
-        {"kinds": ["window", "tree", "text", "idle"]},
+        {"kinds": ["window", "tree", "idle"]},
     )
 
 
@@ -741,106 +731,30 @@ HANDLERS = {
 }
 
 
-def _make_chooser(args: dict[str, Any]) -> Any:
-    from . import policy
-
-    name = str(args.get("chooser") or "jev")
-    if name == "auto":
-        name = "jev" if jev.configured() else "heuristic"
-    if name == "jev":
-        if not jev.configured():
-            raise ToolError(
-                "backend_unavailable",
-                "chooser='jev' needs a TypeSafe key; set TYPESAFE_API_KEY, "
-                "typesafe_api_key in config.json, or TYPESAFE_API_KEY_COMMAND "
-                "(run desktop-mcp doctor)",
-            )
-        return policy.JevChooser(
-            use_image=_flag(args.get("image")),
-            min_confidence=float(args.get("min_confidence") or 0.0),
-        )
-    if name == "heuristic":
-        return policy.HeuristicChooser()
-    raise ToolError(
-        "invalid_request",
-        f"unknown chooser {name!r}",
-        {"choosers": ["jev", "heuristic", "auto"]},
-    )
-
-
-def _run_goal(args: dict[str, Any]) -> dict[str, Any]:
-    from . import policy
-
-    app = str(args.get("app") or "").strip()
-    if not app:
-        raise ToolError(
-            "invalid_request",
-            "op=goal requires app= (the AT-SPI application name from observe)",
-        )
-    if not args.get("objectives"):
-        snapshot = policy.screen_snapshot(
-            app, max_nodes=int(args.get("max_nodes") or policy.DEFAULT_MAX_NODES)
-        )
-        raise ToolError(
-            "needs_objectives",
-            "op=goal requires objectives with deterministic success predicates; "
-            "use the observation below to write them",
-            {"goal": args.get("goal"), "observation": snapshot},
-        )
-
-    app, goal, objectives, bindings = policy.validate_spec(args)
-    return policy.run_goal(
-        app,
-        goal,
-        objectives,
-        _make_chooser(args),
-        bindings=bindings,
-        max_actions=int(args.get("max_actions") or policy.DEFAULT_MAX_ACTIONS),
-        verify_ms=int(
-            args.get("verify_ms")
-            if args.get("verify_ms") is not None
-            else policy.DEFAULT_VERIFY_MS
-        ),
-        wait_ms=int(
-            args.get("wait_ms")
-            if args.get("wait_ms") is not None
-            else policy.DEFAULT_WAIT_MS
-        ),
-        max_waits=int(
-            args.get("max_waits")
-            if args.get("max_waits") is not None
-            else policy.DEFAULT_MAX_WAITS
-        ),
-        max_nodes=int(args.get("max_nodes") or policy.DEFAULT_MAX_NODES),
-        allow_destructive=_flag(args.get("allow_destructive")),
-        return_plan=_flag(args.get("return_plan")),
-    )
-
-
 async def dispatch(args: dict[str, Any]) -> dict[str, Any]:
     op = args.get("op")
     if op not in OPS:
         raise ToolError("invalid_request", f"unknown op {op!r}", {"ops": list(OPS)})
+    if op not in ("status", "cancel"):
+        from .isolation import check_boundary
+        check_boundary()
+    if os.environ.get("DESKTOP_MCP_FAIL_ON_INPUT") == "1" and op in ("act", "find"):
+        raise ToolError("action_not_supported", "monitored live mode restricts mutations to guarded missions")
 
     started = time.perf_counter()
-    if op == "plan":
-        from . import plan as plan_ir
-
-        data = plan_ir.run(
-            args.get("steps"),
-            base=args,
-            continue_on_error=_flag(args.get("continue_on_error")),
-        )
-    elif op == "goal":
-        data = _run_goal(args)
+    if op in ("run", "status", "cancel", "resume"):
+        from . import runner
+        data = await runner.dispatch(args)
+        return {"ok": data["status"] in ("running", "completed"), "op": op, "data": data,
+                "meta": {"elapsed_ms": int((time.perf_counter() - started) * 1000)}}
+    from .runner import lease
+    if op in ("act", "find"):
+        def locked():
+            with lease():
+                return HANDLERS[op](args)
+        data = await asyncio.to_thread(locked)
     else:
-        data = HANDLERS[op](args)
-    elapsed = int((time.perf_counter() - started) * 1000)
-    return {
-        # A goal call succeeded only when every verified subgoal passed. A plan
-        # keeps its per-step `data.ok`, since the call itself completed.
-        "ok": bool(data.get("ok", True)) if op == "goal" else True,
-        "op": op,
-        "data": data,
-        "meta": {"elapsed_ms": elapsed},
-    }
+        data = await asyncio.to_thread(HANDLERS[op], args)
+    return {"ok": True,
+            "op": op, "data": data,
+            "meta": {"elapsed_ms": int((time.perf_counter() - started) * 1000)}}

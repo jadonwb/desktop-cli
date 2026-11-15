@@ -13,11 +13,9 @@ display. A package declares these; it does not bundle them.
 from __future__ import annotations
 
 import argparse
-import grp
 import json
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -106,82 +104,11 @@ def _gi_import() -> dict[str, Any]:
     return _check("python:gi-atspi", True, detail="Atspi 2.0 typelib importable")
 
 
-def _uinput_access() -> dict[str, Any]:
-    path = "/dev/uinput"
-    if not os.path.exists(path):
-        return _check(
-            "uinput",
-            False,
-            detail="/dev/uinput does not exist",
-            fix="load the uinput module or install the distro kernel package",
-        )
-    try:
-        stat = os.stat(path)
-        group = grp.getgrgid(stat.st_gid).gr_name
-    except (OSError, KeyError):
-        stat = None
-        group = "unknown"
-    writable = os.access(path, os.W_OK)
-    mode = oct(stat.st_mode & 0o777) if stat else "unknown"
-    return _check(
-        "uinput",
-        writable,
-        detail=f"{path} mode={mode} group={group} writable={writable}",
-        fix=(
-            'install a udev rule: KERNEL=="uinput", GROUP="input", MODE="0660", '
-            'OPTIONS+="static_node=uinput"; reload/trigger udev; add the user to '
-            "the group if needed and log in again"
-        ),
-    )
-
-
-def _ydotool_version() -> dict[str, Any]:
-    if not shutil.which("ydotool"):
-        return _check(
-            "ydotool version",
-            False,
-            detail="ydotool is not installed",
-            fix="install ydotool >=1.0.4 (Ubuntu 24.04 needs the 1.0.4 backport)",
-        )
-    version = ""
-    try:
-        if shutil.which("pacman"):
-            result = subprocess.run(
-                ["pacman", "-Q", "ydotool"],
-                capture_output=True,
-                text=True,
-                timeout=3,
-                check=False,
-            )
-            parts = (result.stdout or "").split()
-            version = parts[1] if len(parts) >= 2 else ""
-        elif shutil.which("dpkg-query"):
-            result = subprocess.run(
-                ["dpkg-query", "-W", "-f=${Version}", "ydotool"],
-                capture_output=True,
-                text=True,
-                timeout=3,
-                check=False,
-            )
-            version = (result.stdout or "").strip()
-    except (OSError, subprocess.TimeoutExpired):
-        version = ""
-    if not version:
-        return _check(
-            "ydotool version",
-            False,
-            detail="could not determine the installed ydotool version",
-            fix="install ydotool >=1.0.4",
-        )
-    match = re.match(r"(\d+)\.(\d+)", version)
-    major = int(match.group(1)) if match else 0
-    ok = major >= 1
-    return _check(
-        "ydotool version",
-        ok,
-        detail=version,
-        fix="install ydotool >=1.0.4 (Ubuntu 24.04 needs the 1.0.4 backport)",
-    )
+def _pointer_helper() -> dict[str, Any]:
+    from .backends.wayland_input import binary
+    path = binary()
+    return _check("wayland:input-helper", bool(path), detail=path or "not installed",
+                  fix="cargo build --release --locked --manifest-path native/input/Cargo.toml")
 
 
 def _atspi() -> dict[str, Any]:
@@ -191,6 +118,7 @@ def _atspi() -> dict[str, Any]:
         return _check(
             "atspi",
             False,
+            required=False,
             detail=f"{type(exc).__name__}: {exc}",
             fix="install python-gobject and at-spi2-core",
         )
@@ -198,6 +126,7 @@ def _atspi() -> dict[str, Any]:
         return _check(
             "atspi",
             False,
+            required=False,
             detail="GI Atspi 2.0 typelib is unavailable",
             fix="install python-gobject and at-spi2-core; run in a venv with --system-site-packages",
         )
@@ -208,10 +137,11 @@ def _atspi() -> dict[str, Any]:
         return _check(
             "atspi",
             False,
+            required=False,
             detail=f"Atspi is importable but the desktop did not respond: {type(exc).__name__}: {exc}",
             fix="ensure the session bus is reachable and accessibility is enabled",
         )
-    return _check("atspi", True, detail=f"desktop reachable, {count} app(s)")
+    return _check("atspi", True, required=False, detail=f"desktop reachable, {count} app(s)")
 
 
 def _hyprland() -> dict[str, Any]:
@@ -234,55 +164,6 @@ def _hyprland() -> dict[str, Any]:
         ok,
         detail=output.splitlines()[0] if output else f"exit {result.returncode}",
         fix="start a Hyprland session and check HYPRLAND_INSTANCE_SIGNATURE",
-    )
-
-
-def _ydotool_daemon() -> dict[str, Any]:
-    if not shutil.which("ydotool"):
-        return _check(
-            "ydotool daemon",
-            False,
-            detail="ydotool is not installed",
-            fix="install ydotool",
-        )
-
-    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    sockets = [
-        os.path.join(runtime, ".ydotool_socket"),
-        "/tmp/.ydotool_socket",
-    ]
-    socket = next((path for path in sockets if os.path.exists(path)), None)
-
-    service = None
-    for unit in ("ydotool.service", "ydotoold.service"):
-        try:
-            result = subprocess.run(
-                ["systemctl", "--user", "is-active", "--quiet", unit],
-                capture_output=True,
-                timeout=2,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if result.returncode == 0:
-            service = unit
-            break
-
-    ok = bool(socket or service)
-    detail = socket or (f"active: {service}" if service else "no socket and no active user unit")
-    try:
-        group = grp.getgrgid(os.stat("/dev/uinput").st_gid).gr_name
-    except (OSError, KeyError):
-        group = "input"
-    return _check(
-        "ydotool daemon",
-        ok,
-        detail=detail,
-        fix=(
-            "systemctl --user enable --now ydotool.service; "
-            f"if /dev/uinput is not writable, add the user to {group} "
-            "and log in again"
-        ),
     )
 
 
@@ -356,23 +237,13 @@ def _credentials() -> dict[str, Any]:
 
 def _optional_binaries() -> list[dict[str, Any]]:
     return [
-        _binary("wezterm", required=False, fix="install wezterm for terminal text capture"),
-        _binary("tmux", required=False, fix="install tmux for terminal text capture"),
-        _binary("nvim", required=False, fix="install neovim for action=rpc"),
         _binary("jq", required=False, fix="install jq for the documented shell probes"),
         _binary("opencode-announce", required=False, fix="install opencode-announce for test announcements"),
     ]
 
 
 def _image_support() -> dict[str, Any]:
-    tool = shutil.which("magick") or shutil.which("convert")
-    return _check(
-        "image:imagemagick",
-        bool(tool),
-        required=False,
-        detail=tool or "magick/convert not found",
-        fix="install imagemagick for Jev image resizing",
-    )
+    return _module("PIL", fix="install Pillow for screenshots and contact sheets")
 
 
 def run_checks(*, session: bool = True) -> dict[str, Any]:
@@ -390,10 +261,8 @@ def run_checks(*, session: bool = True) -> dict[str, Any]:
         *([_hyprland()] if session else []),
         _binary("grim", fix="install grim"),
         _binary("wtype", fix="install wtype"),
-        _binary("ydotool", fix="install ydotool >=1.0.4"),
-        _ydotool_version(),
-        _ydotool_daemon(),
-        _uinput_access(),
+        _pointer_helper(),
+        _module("PIL", fix="uv sync"),
         _image_support(),
         _credentials(),
         *_config_permissions(),

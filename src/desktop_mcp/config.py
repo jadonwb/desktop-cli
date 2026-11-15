@@ -34,7 +34,6 @@ DEFAULTS: dict[str, Any] = {
     "typesafe_model": "jev-1.14.0",
     "jev_min_confidence": 0.55,
     "jev_timeout_s": 20.0,
-    "text_lines": 80,
 }
 
 ENV_KEYS = {
@@ -44,7 +43,6 @@ ENV_KEYS = {
     "TYPESAFE_BASE_URL": "typesafe_base_url",
     "TYPESAFE_MODEL": "typesafe_model",
     "DESKTOP_MCP_JEV_MIN_CONFIDENCE": "jev_min_confidence",
-    "DESKTOP_MCP_TEXT_LINES": "text_lines",
 }
 
 

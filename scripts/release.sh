@@ -51,20 +51,9 @@ for tag in cp312 cp314; do
   fi
 done
 
-mkdir -p "$DIST/ydotool-backport"
-if scripts/fetch-ydotool-backport.sh "$BUILD/ydotool-backport" >/dev/null 2>&1; then
-  cp "$BUILD"/ydotool-backport/ydotool_1.0.4-3_amd64.deb \
-     "$BUILD"/ydotool-backport/ydotool_1.0.4-3.dsc \
-     "$BUILD"/ydotool-backport/ydotool_1.0.4-3.debian.tar.xz \
-     "$BUILD"/ydotool-backport/ydotool_1.0.4.orig.tar.gz \
-     "$DIST/ydotool-backport/"
-  echo "bundled ydotool 1.0.4 binary backport"
-else
-  echo "warning: could not fetch the ydotool backport; the builder is still included" >&2
-fi
-install -m 0755 packaging/ydotool-backport/build.sh "$DIST/ydotool-backport/build.sh"
-install -m 0644 packaging/ydotool-backport/README.md "$DIST/ydotool-backport/README.md"
-install -m 0644 packaging/ydotool-backport/SHA256SUMS "$DIST/ydotool-backport/SHA256SUMS"
+mkdir -p "$DIST/native/input/src"
+install -m 0644 native/input/Cargo.toml native/input/Cargo.lock "$DIST/native/input/"
+install -m 0644 native/input/src/main.rs "$DIST/native/input/src/"
 
 install -m 0755 scripts/install.sh "$DIST/install.sh"
 install -m 0755 scripts/uninstall.sh "$DIST/uninstall.sh"

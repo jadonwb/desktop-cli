@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import subprocess
-import time
 
 from ..errors import ToolError
-from . import hyprland
+from . import wayland_input
 
 MODIFIERS = {
     "ctrl": "ctrl",
@@ -22,16 +21,13 @@ MODIFIERS = {
 }
 
 BUTTONS = {
-    "left": 0x00,
-    "right": 0x01,
-    "middle": 0x02,
-    "side": 0x03,
-    "extra": 0x04,
+    "left": 272,
+    "right": 273,
+    "middle": 274,
+    "side": 275,
+    "extra": 276,
 }
 
-BUTTON_DOWN = 0x40
-BUTTON_UP = 0x80
-CLICK = 0xC0
 
 
 def _wtype(args: list[str], timeout: float = 5.0) -> None:
@@ -51,34 +47,10 @@ def _wtype(args: list[str], timeout: float = 5.0) -> None:
         raise ToolError("backend_error", message) from exc
 
 
-def _ydotool(args: list[str], timeout: float = 5.0) -> None:
-    try:
-        subprocess.run(
-            ["ydotool", *args],
-            check=True,
-            timeout=timeout,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
-    except FileNotFoundError as exc:
-        raise ToolError(
-            "backend_unavailable",
-            "ydotool is not installed; pointer and scroll actions need it",
-        ) from exc
-    except subprocess.CalledProcessError as exc:
-        message = exc.stderr.decode(errors="replace").strip() or "ydotool failed"
-        if "ydotoold" in message or "socket" in message.lower():
-            message += (
-                " (start the daemon: systemctl --user enable --now ydotool.service)"
-            )
-        raise ToolError("backend_error", message) from exc
-
-
 def text(value: str) -> dict[str, str]:
     if not value:
         raise ToolError("invalid_request", "type requires text")
-    _wtype(["-d", "1", value])
+    _wtype(["-d", "1", "--", value])
     return {"method": "wtype", "text": value}
 
 
@@ -109,7 +81,7 @@ def key(name: str) -> dict[str, object]:
 
 
 def move(x: int, y: int) -> dict[str, object]:
-    return hyprland.move_cursor(x, y)
+    return wayland_input.command({"action": "move", **wayland_input.point(x, y)})
 
 
 def click(
@@ -121,11 +93,9 @@ def click(
         raise ToolError(
             "invalid_request", f"unknown button {button!r}", {"buttons": sorted(BUTTONS)}
         )
-    if x is not None and y is not None:
-        move(x, y)
-    # A tiny hold makes the down/up pair reliable in Wayland clients.
-    _ydotool(["click", "-D", "20", hex(CLICK | BUTTONS[button])])
-    return {"method": "ydotool", "button": button, "x": x, "y": y}
+    result = wayland_input.command({"action": "click", "button": BUTTONS[button],
+                                    **wayland_input.point(x, y)})
+    return {**result, "button": button, "x": x, "y": y}
 
 
 def scroll(
@@ -138,19 +108,12 @@ def scroll(
         raise ToolError("invalid_request", f"unknown direction {direction!r}")
     if amount < 1:
         raise ToolError("invalid_request", "amount must be at least 1")
-    if x is not None and y is not None:
-        move(x, y)
-
-    # A warp does not update Wayland pointer focus by itself. Send a tiny
-    # relative motion so the window under the cursor becomes the wheel target.
-    _ydotool(["mousemove", "-x", "1", "-y", "0"])
-    time.sleep(0.05)
-
-    dx = -amount if direction == "right" else amount if direction == "left" else 0
-    dy = -amount if direction == "down" else amount if direction == "up" else 0
-    _ydotool(["mousemove", "--wheel", "-x", str(dx), "-y", str(dy)])
+    dx = amount if direction == "right" else -amount if direction == "left" else 0
+    dy = amount if direction == "down" else -amount if direction == "up" else 0
+    result = wayland_input.command({"action": "scroll", "dx": dx, "dy": dy,
+                                    **wayland_input.point(x, y)})
     return {
-        "method": "ydotool",
+        "method": result["method"],
         "direction": direction,
         "amount": amount,
         "x": x,
@@ -167,19 +130,17 @@ def drag(
 ) -> dict[str, object]:
     if duration_ms < 0:
         raise ToolError("invalid_request", "duration_ms must not be negative")
-    move(from_x, from_y)
-    _ydotool(["click", "-D", "20", hex(BUTTON_DOWN)])
+    start = wayland_input.point(from_x, from_y)
+    end = wayland_input.point(to_x, to_y)
+    if start["output"] != end["output"]:
+        raise ToolError("action_not_supported", "cross-output drag requires separate output mapping")
     try:
-        steps = max(2, min(12, duration_ms // 25))
-        for step in range(1, steps + 1):
-            x = from_x + (to_x - from_x) * step / steps
-            y = from_y + (to_y - from_y) * step / steps
-            hyprland.move_cursor(int(x), int(y))
-            time.sleep(duration_ms / 1000 / steps)
+        result = wayland_input.command({"action": "drag", **start, "to_x": end["x"],
+                                        "to_y": end["y"], "duration_ms": duration_ms})
     finally:
-        _ydotool(["click", "-D", "20", hex(BUTTON_UP)])
+        wayland_input.release()
     return {
-        "method": "ydotool",
+        "method": result["method"],
         "from": [from_x, from_y],
         "to": [to_x, to_y],
         "duration_ms": duration_ms,

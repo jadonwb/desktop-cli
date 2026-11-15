@@ -6,12 +6,10 @@
 #   ./install.sh --dry-run       print every action, change nothing
 #   ./install.sh --check         run the installed doctor and exit
 #   ./install.sh --skip-packages do not install host packages
-#   ./install.sh --no-uinput     do not configure /dev/uinput
 #   ./install.sh --offline       require the bundled wheelhouse
 #   ./install.sh --prefix DIR --bin-dir DIR
 #   ./install.sh --python PATH
 #   ./install.sh --wheel PATH --wheelhouse DIR
-#   ./install.sh --ydotool-deb PATH
 #
 # The release directory must contain the wheel and (offline) a
 # wheelhouse-<cpXXX> directory. See docs/install.md.
@@ -25,18 +23,14 @@ DRY_RUN=0
 CHECK_ONLY=0
 OFFLINE=auto
 SKIP_PACKAGES=0
-SETUP_UINPUT=1
 WITH_DEV=0
 FORCE_SYSTEM=0
 FORCE_USER=0
 PYTHON_OVERRIDE=""
 WHEEL_OVERRIDE=""
 WHEELHOUSE_OVERRIDE=""
-YDB_DEB_OVERRIDE=""
 PREFIX_OVERRIDE=""
 BIN_OVERRIDE=""
-RELOGIN=0
-YDOTOOL_OK=1
 UDEV_RULE_CREATED=0
 UDEV_RULE_FILE=/etc/udev/rules.d/99-desktop-mcp-uinput.rules
 UDEV_RULE_CONTENT=""
@@ -97,8 +91,6 @@ while (($#)); do
     --offline) OFFLINE=yes ;;
     --online) OFFLINE=no ;;
     --skip-packages|--no-system) SKIP_PACKAGES=1 ;;
-    --no-uinput) SETUP_UINPUT=0 ;;
-    --setup-uinput) SETUP_UINPUT=1 ;;  # now the default; accepted for compatibility
     --with-dev) WITH_DEV=1 ;;
     --system) FORCE_SYSTEM=1 ;;
     --user) FORCE_USER=1 ;;
@@ -107,7 +99,6 @@ while (($#)); do
     --python) shift; PYTHON_OVERRIDE="${1:?--python needs an interpreter}" ;;
     --wheel) shift; WHEEL_OVERRIDE="${1:?--wheel needs a path}" ;;
     --wheelhouse) shift; WHEELHOUSE_OVERRIDE="${1:?--wheelhouse needs a path}" ;;
-    --ydotool-deb) shift; YDB_DEB_OVERRIDE="${1:?--ydotool-deb needs a path}" ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -143,7 +134,7 @@ fi
 TARGET_RUNTIME="${TARGET_UID:+/run/user/$TARGET_UID}"
 
 # Run a command as the user who owns the install. Used for the doctor and the
-# per-user ydotool unit when the installer itself runs under sudo.
+# installed doctor when the installer itself runs under sudo.
 as_target() {
   if [[ -z "$TARGET_USER" || "$TARGET_USER" == "$(id -un)" ]]; then
     "$@"
@@ -203,27 +194,6 @@ MODE="per-user"
 note "desktop-mcp installer: $DISTRO ($MODE)"
 if (( DRY_RUN )); then note "dry run: no files or packages will be changed"; fi
 
-# ---- ydotool 1.0.4 backport ------------------------------------------------
-YDB_DEB=""
-if [[ -n "$YDB_DEB_OVERRIDE" ]]; then
-  YDB_DEB="$YDB_DEB_OVERRIDE"
-else
-  for candidate in "$SCRIPT_DIR/ydotool-backport"/ydotool_1.0.4-*.deb \
-                   "$SCRIPT_DIR"/ydotool_1.0.4-*.deb; do
-    if [[ -f "$candidate" ]]; then
-      YDB_DEB="$candidate"
-      break
-    fi
-  done
-fi
-if [[ -n "$YDB_DEB" ]]; then
-  [[ -f "$YDB_DEB" ]] || die "ydotool backport not found: $YDB_DEB"
-  YDB_DEB="$(cd "$(dirname "$YDB_DEB")" && pwd)/$(basename "$YDB_DEB")"
-  if [[ "$OS_ID" == ubuntu || "$OS_ID" == debian ]]; then
-    note "ydotool 1.0.4 backport: $YDB_DEB"
-  fi
-fi
-
 # ---- host packages ---------------------------------------------------------
 install_host_packages() {
   if (( SKIP_PACKAGES )); then
@@ -232,23 +202,17 @@ install_host_packages() {
   fi
   case "$OS_ID" in
     arch|omarchy)
-      local packages=(python python-gobject at-spi2-core grim wtype ydotool imagemagick libnotify)
+      local packages=(python python-gobject at-spi2-core grim wtype libnotify rust pkgconf wayland)
       have hyprctl || packages+=(hyprland)
       note "host packages (pacman): ${packages[*]}"
       run_root pacman -S --needed --noconfirm "${packages[@]}"
       ;;
     ubuntu|debian)
-      local packages=(python3 python3-venv python3-gi gir1.2-atspi-2.0 at-spi2-core grim wtype imagemagick libnotify-bin)
+      local packages=(python3 python3-venv python3-gi gir1.2-atspi-2.0 at-spi2-core grim wtype libnotify-bin pkg-config libwayland-dev)
       have hyprctl || die "Hyprland is missing. Enable ppa:cppiber/hyprland, install hyprland, then rerun."
       note "host packages (apt): ${packages[*]}"
       run_root apt-get update
       run_root apt-get install -y --no-install-recommends "${packages[@]}"
-      if [[ -n "$YDB_DEB" ]]; then
-        run_root apt-get install -y "$YDB_DEB"
-      elif ! have ydotool; then
-        warn "no ydotool 1.0.4 backport in this release; pointer/scroll/drag will be unavailable"
-        YDOTOOL_OK=0
-      fi
       ;;
     *)
       warn "unsupported distro $OS_ID; install the host packages listed in docs/install.md"
@@ -278,6 +242,40 @@ fi
 
 install_host_packages
 
+# Native builds use the invoking desktop user's rustup toolchain and cache.
+native_tool() {
+  local native_home="${TARGET_HOME:-$HOME}"
+  as_target env -u RUSTUP_TOOLCHAIN -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
+    -u CARGO_BUILD_TARGET -u RUSTC -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
+    HOME="$native_home" CARGO_HOME="$native_home/.cargo" TMPDIR=/tmp \
+    RUSTUP_HOME="$native_home/.rustup" PATH="$native_home/.cargo/bin:$PATH" "$@"
+}
+
+# Validate native toolchain/cache before modifying the existing venv or wrapper.
+NATIVE="$SCRIPT_DIR/native/input"
+[[ -f "$NATIVE/Cargo.toml" ]] || die "release is missing native/input sources"
+if (( DRY_RUN )); then
+  note "would check target-user Rust/Cargo 1.86+ and requested offline cache"
+else
+  for source in "$NATIVE/Cargo.toml" "$NATIVE/Cargo.lock" "$NATIVE/src/main.rs"; do
+    native_tool test -r "$source" || \
+      die "native source is unreadable by ${TARGET_USER:-root}: $source; move the release to a readable directory"
+  done
+  for directory in "$NATIVE" "$NATIVE/src"; do
+    native_tool test -x "$directory" || \
+      die "native source directory is inaccessible to ${TARGET_USER:-root}: $directory"
+  done
+  rust_version="$(native_tool rustc --version | cut -d' ' -f2)" || \
+    die "Rust/Cargo 1.86+ are required for ${TARGET_USER:-root} (install with rustup)"
+  native_tool cargo --version >/dev/null || die "Cargo is required (install with rustup)"
+  [[ "$(printf '%s\n' 1.86 "$rust_version" | sort -V | head -1)" == 1.86 ]] || \
+    die "Rust 1.86+ required; install a current toolchain with rustup before installing"
+  if [[ "$OFFLINE" == yes ]]; then
+    native_tool cargo metadata --offline --locked --format-version 1 --manifest-path "$NATIVE/Cargo.toml" >/dev/null || \
+      die "offline native dependencies are missing; populate the target user's Cargo cache before installing"
+  fi
+fi
+
 PY=""
 if [[ -n "$PYTHON_OVERRIDE" ]]; then
   have "$PYTHON_OVERRIDE" || die "python not found: $PYTHON_OVERRIDE"
@@ -292,36 +290,6 @@ else
 fi
 [[ -n "$PY" ]] || die "no Python can import gi/Atspi. Install python3-gi/gir1.2-atspi-2.0 (Ubuntu) or python-gobject (Arch)."
 note "python: $PY ($("$PY" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))'))"
-
-# Returns the installed ydotool version (for example 1.0.4 or 0.1.8).
-ydotool_version() {
-  if have pacman; then
-    pacman -Q ydotool 2>/dev/null | awk '{print $2}'
-  elif have dpkg-query; then
-    dpkg-query -W -f='${Version}' ydotool 2>/dev/null || true
-  elif have ydotool; then
-    printf 'unknown\n'
-  fi
-}
-
-check_ydotool() {
-  local version
-  version="$(ydotool_version)"
-  if [[ -z "$version" || "$version" == "unknown" ]]; then
-    warn "ydotool is not installed; pointer/scroll/drag will be unavailable"
-    YDOTOOL_OK=0
-    return
-  fi
-  local major
-  major="$(printf '%s' "$version" | sed -E 's/^([0-9]+)\..*/\1/; t; s/.*/0/')"
-  if (( major < 1 )); then
-    warn "ydotool $version is too old; install the 1.0.4 backport (Ubuntu 24.04) or a newer package"
-    YDOTOOL_OK=0
-  fi
-  note "ydotool version: $version"
-}
-
-check_ydotool
 
 # ---- venv -----------------------------------------------------------------
 VENV="$PREFIX/venv"
@@ -447,93 +415,38 @@ if (( SYSTEM )) && [[ -n "$TARGET_HOME" ]]; then
   fi
 fi
 
-# ---- uinput ----------------------------------------------------------------
-uinput_group() {
-  local group=""
-  if [[ -e /dev/uinput ]]; then
-    group="$(stat -c '%G' /dev/uinput 2>/dev/null || true)"
-  fi
-  if [[ -z "$group" || "$group" == "root" ]]; then
-    if [[ "$OS_ID" == ubuntu || "$OS_ID" == debian ]]; then
-      group="input"
-    else
-      group="uinput"
-    fi
-  fi
-  printf '%s\n' "$group"
-}
-
-target_can_write_uinput() {
-  [[ -e /dev/uinput ]] || return 1
-  if [[ -z "$TARGET_USER" || "$TARGET_USER" == "$(id -un)" ]]; then
-    [[ -w /dev/uinput ]]
-    return
-  fi
-  if have runuser; then
-    runuser -u "$TARGET_USER" -- test -w /dev/uinput 2>/dev/null
-  else
-    sudo -u "$TARGET_USER" test -w /dev/uinput 2>/dev/null
-  fi
-}
-
-setup_uinput() {
-  local group rule
-  group="$(uinput_group)"
-  rule="KERNEL==\"uinput\", GROUP=\"$group\", MODE=\"0660\", OPTIONS+=\"static_node=uinput\""
-  UDEV_RULE_FILE=/etc/udev/rules.d/99-desktop-mcp-uinput.rules
-  UDEV_RULE_CONTENT="$rule"
-  UDEV_RULE_CREATED=1
-  note "configuring /dev/uinput (group $group)"
-
-  if (( DRY_RUN )); then
-    printf '  + printf %%s\\n %q | sudo tee %s\n' "$rule" "$UDEV_RULE_FILE"
-    run_root udevadm control --reload-rules
-    if [[ -e /dev/uinput ]]; then
-      run_root udevadm trigger /dev/uinput
-    fi
-    if [[ -n "$TARGET_USER" ]] && ! id -nG "$TARGET_USER" | tr ' ' '\n' | grep -qx "$group"; then
-      printf '  + sudo usermod -aG %q %q\n' "$group" "$TARGET_USER"
-    fi
-    return
-  fi
-
-  if [[ ! -f "$UDEV_RULE_FILE" ]] || ! grep -qxF "$rule" "$UDEV_RULE_FILE" 2>/dev/null; then
-    if [[ -f "$UDEV_RULE_FILE" ]]; then
-      warn "updating $UDEV_RULE_FILE to the current /dev/uinput group"
-    fi
-    printf '%s\n' "$rule" | as_root tee "$UDEV_RULE_FILE" >/dev/null
-  fi
-  as_root udevadm control --reload-rules
-  if [[ -e /dev/uinput ]]; then
-    as_root udevadm trigger /dev/uinput
-  fi
-
-  if [[ -n "$TARGET_USER" ]] && ! id -nG "$TARGET_USER" | tr ' ' '\n' | grep -qx "$group"; then
-    note "adding $TARGET_USER to group $group"
-    as_root usermod -aG "$group" "$TARGET_USER"
-    RELOGIN=1
-  fi
-}
-
-if (( SETUP_UINPUT )); then
-  if target_can_write_uinput; then
-    note "/dev/uinput is writable"
-  elif (( DRY_RUN )); then
-    setup_uinput
-  else
-    setup_uinput
-    if target_can_write_uinput; then
-      note "/dev/uinput is writable"
-    fi
-  fi
+# ---- persistent Wayland input companion ------------------------------------
+NATIVE="$SCRIPT_DIR/native/input"
+[[ -f "$NATIVE/Cargo.toml" ]] || die "release is missing native/input sources"
+if (( DRY_RUN )); then
+  printf '  + target-user cargo build --release --locked --manifest-path %q (temporary build, install into %q)\n' "$NATIVE/Cargo.toml" "$VENV/bin/desktop-mcp-input"
 else
-  note "skipping /dev/uinput setup (--no-uinput)"
+  # A user-owned temporary output directory keeps the system venv root-owned.
+  native_build="$(native_tool mktemp -d -t desktop-mcp-build.XXXXXXXX)"
+  trap 'native_tool rm -rf -- "$native_build"' EXIT
+  cargo_args=(build --release --locked --manifest-path "$NATIVE/Cargo.toml" --target-dir "$native_build")
+  [[ "$OFFLINE" == yes ]] && cargo_args+=(--offline)
+  native_tool cargo "${cargo_args[@]}"
+  install -m 0755 "$native_build/release/desktop-mcp-input" "$VENV/bin/desktop-mcp-input"
+  native_tool rm -rf -- "$native_build"
+  trap - EXIT
 fi
 
 # Record the items this installer created. The uninstaller removes these known
 # items and nothing else. The udev rule uses a unique filename so its ownership
 # is unambiguous; group membership is not recorded because it cannot be.
 MANIFEST="$PREFIX/.desktop-mcp-install"
+# Retain ownership records from the previous installer without changing the rule.
+if [[ -f "$MANIFEST" ]]; then
+  old_created="$(grep '^udev_rule_created=' "$MANIFEST" | cut -d= -f2- || true)"
+  old_rule="$(grep '^udev_rule=' "$MANIFEST" | cut -d= -f2- || true)"
+  old_content="$(grep '^udev_rule_content=' "$MANIFEST" | cut -d= -f2- || true)"
+  if [[ "$old_created" == 1 && -n "$old_rule" && -n "$old_content" ]]; then
+    UDEV_RULE_CREATED=1
+    UDEV_RULE_FILE="$old_rule"
+    UDEV_RULE_CONTENT="$old_content"
+  fi
+fi
 if (( DRY_RUN )); then
   printf '  + write %s\n' "$MANIFEST"
 else
@@ -551,21 +464,6 @@ else
   chmod 644 "$MANIFEST"
 fi
 
-# The ydotool service is a user unit; it needs the graphical user session.
-unit=""
-if as_target systemctl --user list-unit-files ydotool.service >/dev/null 2>&1; then
-  unit=ydotool.service
-elif as_target systemctl --user list-unit-files ydotoold.service >/dev/null 2>&1; then
-  unit=ydotoold.service
-fi
-if [[ -n "$unit" ]]; then
-  note "enabling $unit"
-  run_target systemctl --user enable --now "$unit" || \
-    warn "could not enable $unit from this session; run it from the graphical session"
-else
-  warn "no ydotool user unit found; install the distro unit or create one (see docs/install.md)"
-fi
-
 # ---- doctor ----------------------------------------------------------------
 note "checking the installation"
 doctor_args=(doctor)
@@ -574,13 +472,6 @@ if ! target_has_session; then
 fi
 doctor_status=0
 run_target "$BIN_DIR/desktop-mcp" "${doctor_args[@]}" || doctor_status=$?
-
-if (( RELOGIN )); then
-  warn "log out and back in for the /dev/uinput group change"
-fi
-if (( YDOTOOL_OK == 0 )); then
-  warn "ydotool is missing or older than 1.0.4; pointer/scroll/drag will not work until it is fixed"
-fi
 
 cat <<EOF
 

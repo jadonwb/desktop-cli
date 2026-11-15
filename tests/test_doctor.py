@@ -8,6 +8,12 @@ def test_check_statuses():
     assert "fix" not in doctor._check("x", True, fix="do something")
 
 
+def test_missing_accessibility_is_an_optional_capability(monkeypatch):
+    from desktop_mcp.backends import atspi
+    monkeypatch.setattr(atspi, 'available', lambda: False)
+    assert doctor._atspi()['status'] == 'warn'
+
+
 def test_binary_reports_path_and_missing(monkeypatch):
     monkeypatch.setattr(
         doctor.shutil, "which", lambda name: "/usr/bin/grim" if name == "grim" else None
@@ -65,9 +71,7 @@ def _stub_checks(monkeypatch, failed: bool = False):
     monkeypatch.setattr(doctor, "_atspi", lambda: check("atspi", True))
     monkeypatch.setattr(doctor, "_hyprland", lambda: check("hyprland", True))
     monkeypatch.setattr(doctor, "_binary", lambda name, **kwargs: check(name, True))
-    monkeypatch.setattr(doctor, "_ydotool_daemon", lambda: check("ydotool", True))
-    monkeypatch.setattr(doctor, "_ydotool_version", lambda: check("ydotool version", True))
-    monkeypatch.setattr(doctor, "_uinput_access", lambda: check("uinput", True))
+    monkeypatch.setattr(doctor, "_pointer_helper", lambda: check("pointer", True))
     monkeypatch.setattr(doctor, "_image_support", lambda: check("image", True, required=False))
     monkeypatch.setattr(doctor, "_credentials", lambda: check("credentials", True, required=False))
     monkeypatch.setattr(doctor, "_config_permissions", lambda: [])
@@ -131,46 +135,10 @@ def test_run_checks_no_session_skips_live_checks(monkeypatch):
     assert calls == ["gi"]
 
 
-def test_uinput_access_reports_write(monkeypatch):
-    class Stat:
-        st_gid = 995
-        st_mode = 0o660
 
-    class Group:
-        gr_name = "input"
-
-    monkeypatch.setattr(doctor.os.path, "exists", lambda path: True)
-    monkeypatch.setattr(doctor.os, "access", lambda path, mode: True)
-    monkeypatch.setattr(doctor.os, "stat", lambda path: Stat())
-    monkeypatch.setattr(doctor.grp, "getgrgid", lambda gid: Group())
-    check = doctor._uinput_access()
-    assert check["ok"] is True
-    assert "input" in check["detail"]
-
-
-def test_ydotool_version_rejects_old_ubuntu_package(monkeypatch):
-    class Result:
-        stdout = "0.1.8-3build1"
-
-    monkeypatch.setattr(
-        doctor.shutil,
-        "which",
-        lambda name: f"/usr/bin/{name}" if name in ("ydotool", "dpkg-query") else None,
-    )
-    monkeypatch.setattr(doctor.subprocess, "run", lambda *args, **kwargs: Result())
-    check = doctor._ydotool_version()
-    assert check["ok"] is False
-    assert "0.1.8" in check["detail"]
-
-
-def test_ydotool_version_accepts_1_0(monkeypatch):
-    class Result:
-        stdout = "1.0.4-3"
-
-    monkeypatch.setattr(
-        doctor.shutil,
-        "which",
-        lambda name: f"/usr/bin/{name}" if name in ("ydotool", "dpkg-query") else None,
-    )
-    monkeypatch.setattr(doctor.subprocess, "run", lambda *args, **kwargs: Result())
-    assert doctor._ydotool_version()["ok"] is True
+def test_pointer_helper_is_a_required_dependency(monkeypatch):
+    from desktop_mcp.backends import wayland_input
+    monkeypatch.setattr(wayland_input, "binary", lambda: None)
+    result = doctor._pointer_helper()
+    assert result["status"] == "fail"
+    assert "cargo build" in result["fix"]

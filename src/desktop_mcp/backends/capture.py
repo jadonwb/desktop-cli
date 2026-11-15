@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import subprocess
 import time
+import os
 from pathlib import Path
 from typing import Any
 
 from ..errors import ToolError
 from . import hyprland
 
-OUT_DIR = Path("/tmp/desktop-mcp")
+OUT_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "desktop-mcp/captures"
 
 
 def _run(args: list[str], timeout: float = 5.0) -> None:
@@ -37,7 +38,7 @@ def _run(args: list[str], timeout: float = 5.0) -> None:
 
 
 def _path(name: str) -> Path:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    OUT_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     unique = time.time_ns() % 1_000_000
     safe = "".join(ch if ch.isalnum() or ch in "-._" else "_" for ch in name)[:40]

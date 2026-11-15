@@ -2,12 +2,9 @@ post_install() {
   cat <<'EOF'
 desktop-mcp installed.
 
-ydotool needs /dev/uinput access and a per-user daemon:
-  systemctl --user enable --now ydotool.service
-  desktop-mcp-doctor
-
-If /dev/uinput is not writable, add the user to the group named by the
-distro udev rule (usually input) and log out and back in.
+Pointer input uses the bundled Wayland virtual-pointer helper.
+Run desktop-mcp doctor in your graphical session to check the installation.
+Install wf-recorder for requested motion recordings.
 EOF
 }
 

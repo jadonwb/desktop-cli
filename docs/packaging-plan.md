@@ -178,7 +178,7 @@ It does:
 | Screenshots | `grim` | `grim` |
 | Keyboard | `wtype` | `wtype` |
 | Pointer/scroll/drag | `ydotool` 1.0.4 | `ydotool` >=1.0.4 (backport/source; noble ships 0.1.8) |
-| Image resize | `imagemagick` | `imagemagick` |
+| Image processing | `python-pillow` | `python3-pil` |
 | Notifications | `libnotify` | `libnotify-bin` |
 | Optional | `wezterm`, `tmux`, `neovim` | same |
 
@@ -218,7 +218,7 @@ pipx install --system-site-packages desktop-mcp
 ```
 
 It is not the complete setup because `pipx` will not install `grim`, `wtype`,
-Hyprland, ImageMagick, or the uinput rule. The installer remains the supported
+Hyprland, Pillow, or the uinput rule. The installer remains the supported
 path; `pipx` is a convenience for an already-prepared machine.
 
 ## ydotool and uinput
@@ -312,7 +312,7 @@ docs explain why. The privileged actions are limited to:
 
 | Action | Why |
 | --- | --- |
-| `apt-get install` / `pacman -S` host packages | AT-SPI, Hyprland tools, `grim`, `wtype`, ImageMagick, `python3-gi`; on Ubuntu, the ydotool 1.0.4 backport |
+| `apt-get install` / `pacman -S` host packages | AT-SPI, Hyprland tools, `grim`, `wtype`, Pillow, `python3-gi`; on Ubuntu, the ydotool 1.0.4 backport |
 | write `/etc/udev/rules.d/99-desktop-mcp-uinput.rules` | let the user open `/dev/uinput` for pointer/scroll/drag |
 | `udevadm control --reload-rules` + `udevadm trigger /dev/uinput` | apply the rule without a reboot |
 | `usermod -aG input $USER` **only if** the user is not in the rule's group | group membership; requires a re-login. ws205 is already in `input`, so this is skipped |

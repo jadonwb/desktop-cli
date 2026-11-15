@@ -189,7 +189,7 @@ async def session_checks(session: ClientSession) -> None:
     at, size = window["at"], window["size"]
     point = {"x": at[0] + size[0] // 2, "y": at[1] + size[1] - 36}
     pointer = await call(session, {"op": "act", "action": "click", "target": point})
-    check("pointer click", pointer["data"].get("method") == "ydotool", f"{point['x']},{point['y']}")
+    check("pointer click", pointer["data"].get("method") == "wayland-virtual-pointer", f"{point['x']},{point['y']}")
     await wait_gone(session, TITLES["pointer"])
     check("dialog closed after pointer click", True)
 
@@ -202,36 +202,6 @@ async def session_checks(session: ClientSession) -> None:
     check("key injection", keyed["data"].get("method") == "wtype")
     await wait_gone(session, TITLES["keyboard"])
     check("dialog closed after Return", True)
-
-    # ---- terminal text -----------------------------------------------------
-    text = await call(session, {"op": "observe", "include": ["text"]})
-    backend = text["data"].get("text", {}).get("backend")
-    check(
-        "terminal text",
-        backend in ("wezterm", "tmux"),
-        f"{backend}, {len(text['data'].get('text', {}).get('text', ''))} chars",
-    )
-
-    # ---- Neovim RPC --------------------------------------------------------
-    socket = "/tmp/opencode/desktop-mcp-nvim.sock"
-    Path(socket).unlink(missing_ok=True)
-    nvim = subprocess.Popen(
-        ["nvim", "--headless", "--listen", socket],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        for _ in range(50):
-            if Path(socket).exists():
-                break
-            time.sleep(0.05)
-        rpc = await call(session, {"op": "act", "action": "rpc", "server": socket, "expression": "1+1"})
-        check("Neovim RPC", rpc["data"].get("value") == "2", rpc["data"].get("value", ""))
-    finally:
-        nvim.terminate()
-        nvim.wait(timeout=5)
-        Path(socket).unlink(missing_ok=True)
 
     # ---- Jev stays internal ------------------------------------------------
     await launch(session, TITLES["visual"], "visual")

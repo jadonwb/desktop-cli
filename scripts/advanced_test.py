@@ -180,7 +180,7 @@ async def checks(session: ClientSession) -> None:
             "target": {"role": "text", "name": "Name"},
         },
     )
-    check("focus entry", focused["data"].get("method") in ("atspi", "hyprland+ydotool"))
+    check("focus entry", focused["data"].get("method") in ("atspi", "hyprland+wayland-virtual-pointer"))
     await call(session, {"op": "act", "action": "key", "key": "ctrl+a"})
     await call(session, {"op": "act", "action": "type", "text": "keyboard path"})
     await call(
@@ -209,7 +209,7 @@ async def checks(session: ClientSession) -> None:
         },
     )
     await asyncio.sleep(0.2)
-    check("check box pointer fallback", toggled["data"].get("method") == "atspi+ydotool")
+    check("check box pointer fallback", toggled["data"].get("method") == "atspi+wayland-virtual-pointer")
     check(
         "check box reached app",
         wait_event(lambda event: event.get("event") == "check" and event.get("active") is True),
@@ -301,7 +301,7 @@ async def checks(session: ClientSession) -> None:
         session,
         {"op": "act", "action": "drag", "target": start, "to": start, "duration_ms": 0},
     )
-    check("zero-distance drag", zero["data"].get("method") == "ydotool")
+    check("zero-distance drag", zero["data"].get("method") == "wayland-virtual-pointer")
     await call(
         session,
         {"op": "act", "action": "drag", "target": start, "to": end, "duration_ms": -1},
@@ -327,13 +327,15 @@ async def checks(session: ClientSession) -> None:
     offscreen = await call(
         session,
         {"op": "act", "action": "drag", "target": start, "to": {"x": -200, "y": -200}},
+        expect_error="invalid_request",
     )
-    check("offscreen drag does not fail", offscreen["data"].get("method") == "ydotool")
+    check("offscreen drag is rejected", offscreen.get("reason") == "invalid_request")
     huge = await call(
         session,
         {"op": "act", "action": "drag", "target": start, "to": {"x": 99999, "y": 99999}},
+        expect_error="invalid_request",
     )
-    check("huge drag does not fail", huge["data"].get("method") == "ydotool")
+    check("huge drag is rejected", huge.get("reason") == "invalid_request")
     # Put the pointer back before the scroll check.
     await call(session, {"op": "act", "action": "drag", "target": start, "to": start})
 

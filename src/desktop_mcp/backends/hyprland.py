@@ -61,6 +61,10 @@ def monitors() -> list[dict[str, Any]]:
     return json.loads(_run(["hyprctl", "-j", "monitors"]))
 
 
+def cursor_pos() -> dict[str, int]:
+    return json.loads(_run(["hyprctl", "-j", "cursorpos"]))
+
+
 def _matches(window: dict[str, Any], selector: str) -> bool:
     selector = selector.lower()
     values = [

@@ -17,7 +17,7 @@ try:
     import gi
 
     gi.require_version("Atspi", "2.0")
-    from gi.repository import Atspi  # type: ignore
+    from gi.repository import Atspi, GLib  # type: ignore
 
     AVAILABLE = True
 except Exception:  # system bindings are optional at import time
@@ -56,6 +56,13 @@ def _require() -> None:
 
 def _desktop():
     _require()
+    # libatspi caches children/states. Worker-thread callers must dispatch its
+    # D-Bus notifications before inspecting the next page.
+    context = GLib.MainContext.default()
+    for _ in range(100):
+        if not context.pending():
+            break
+        context.iteration(False)
     return Atspi.get_desktop(0)
 
 
@@ -107,6 +114,7 @@ def _actions(node) -> list[str]:
 
 def _states(node) -> list[str]:
     wanted = (
+        "active",
         "visible",
         "showing",
         "enabled",
@@ -131,7 +139,7 @@ def _states(node) -> list[str]:
 
 def _text_value(node, role: str) -> str | None:
     """Current text for editable widgets, so asserts can verify typed values."""
-    if role not in ("text", "entry", "password text", "document text"):
+    if role not in ("text", "entry", "document text"):
         return None
     try:
         count = node.get_character_count()
@@ -147,6 +155,10 @@ def _text_value(node, role: str) -> str | None:
 def _info(node, node_id: str) -> dict[str, Any]:
     if node is None:
         return {"id": node_id, "role": "", "name": "", "actions": [], "states": []}
+    try:
+        node.clear_cache_single()
+    except Exception:
+        pass
     try:
         role = node.get_role_name() or ""
     except Exception:
@@ -193,14 +205,20 @@ def _with_bounds(node, info: dict[str, Any]) -> dict[str, Any]:
     if bounds:
         result["bounds"] = bounds
         result["bounds_space"] = space
-    try:
-        value = node.get_value_iface()
-        if value:
-            result["value"] = value.get_current_value()
-            result["value_min"] = value.get_minimum_value()
-            result["value_max"] = value.get_maximum_value()
-    except Exception:
-        pass
+    if info.get("role") in ("frame", "window", "dialog"):
+        try:
+            result["process_id"] = node.get_process_id()
+        except Exception:
+            pass
+    if info.get("role") in ("slider", "scroll bar", "spin button", "progress bar"):
+        try:
+            value = node.get_value_iface()
+            if value:
+                result["value"] = value.get_current_value()
+                result["value_min"] = value.get_minimum_value()
+                result["value_max"] = value.get_maximum_value()
+        except Exception:
+            pass
     return result
 
 
@@ -262,11 +280,12 @@ def tree(
     max_depth: int = 8,
     limit: int = 4000,
     visible_only: bool = True,
+    rich: bool = False,
 ) -> list[dict[str, Any]]:
     app = _app(app_name)
     return [
-        info
-        for _, info in _walk(
+        (_with_bounds(node, info) if rich else info)
+        for node, info in _walk(
             app,
             max_depth=max_depth,
             counter=[0],
@@ -331,6 +350,8 @@ def find(
             info = _info(node, node_id)
             if not info["role"]:
                 raise ValueError("empty node")
+            if (role and info["role"] != role) or (name is not None and info["name"] != name):
+                raise ValueError("node identity changed")
             return node, _with_bounds(node, info)
         except Exception as exc:
             raise ToolError(
