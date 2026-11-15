@@ -12,6 +12,9 @@ DONE_AT = 0.7      # `done` probability that completes a milestone
 CHOOSE_AT = 0.5    # chosen option probability required to act
 VISIBLE_AT = 0.7   # target presence required for image-grounded input
 NONE = "none"
+# Screenshots include the cursor, so pixels never repeat exactly; the runner
+# caps how often the same image-grounded option may be chosen in a row instead.
+VISUAL_STREAK, SCROLL_STREAK = 2, 6
 ANCHORS = ("center", "left", "right", "top", "bottom")
 
 

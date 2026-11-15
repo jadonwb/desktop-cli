@@ -23,7 +23,7 @@ from . import ops, visual
 from .assertions import describe, evaluate
 from .backends import atspi, hyprland, jev, wayland_input
 from .context import pane_context
-from .decide import Decision, Option, decide, request
+from .decide import SCROLL_STREAK, VISUAL_STREAK, Decision, Option, decide, request
 from .errors import ToolError
 from .evidence import Bundle, Recording
 from .isolation import check_boundary
@@ -31,9 +31,6 @@ from .mission import Milestone, Mission, parse
 from .packets import control_signature, packet, visible_tree
 
 STEPS_PER_MILESTONE = 20
-# Screenshots include the cursor, so pixels never repeat exactly; cap how often
-# the same image-grounded option may be chosen in a row instead.
-VISUAL_STREAK, SCROLL_STREAK = 2, 6
 SETTLE_S, STABLE_S = 0.8, 0.12
 CLICK_ROLES = {"button", "toggle button", "check box", "combo box", "menu item",
                "page tab", "tab", "link", "radio button", "list item"}
