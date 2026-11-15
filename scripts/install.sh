@@ -400,7 +400,7 @@ esac
 if (( SYSTEM )) && [[ -n "$TARGET_HOME" ]]; then
   shadowing=""
   user_bin="$TARGET_HOME/.local/bin"
-  for name in desktop-mcp desktop-mcp-doctor desktop-plan; do
+  for name in desktop-mcp desktop-mcp-doctor; do
     file="$user_bin/$name"
     [[ -f "$file" ]] || continue
     if grep -qs 'desktop-mcp/venv/bin' "$file"; then

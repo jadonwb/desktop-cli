@@ -1,32 +1,21 @@
 # Repository guidance
 
-- The public surface is one MCP tool: `desktop`. Do not add one tool per
-  backend. Add an operation or a target kind instead.
-- Backend details belong in `src/desktop_mcp/backends/`. The model should not
-  need to know whether AT-SPI, Hyprland, `wtype`, or Jev handled a request.
-- Prefer semantic targets (`role`, `name`, `id`) before coordinates or vision.
-- Keep `observe` compact and cheap. Never return the whole accessibility tree
-  unless `include: ["tree"]` asks for it.
-- Use accessibility for direct control/state access where available. Use the
-  local screenshot loop for navigation and input where accessibility is absent.
-- Never add arbitrary shell execution. `launch` takes an argv list.
-- Return structured errors: `{"ok": false, "reason": "...", "message": "..."}`.
-- Tests: `uv run pytest`.
-- Lint: `uv run ruff check src tests` (once configured).
-- Docs: `docs/desktop-tool.md` is the contract. Update it before changing the
-  schema.
+- The public surface is one MCP tool, `desktop`. Add an operation or field,
+  never a second tool. Backend details stay in `src/desktop_mcp/backends/`.
+- `docs/desktop-tool.md` is the contract. Update it with any schema change.
+- Jev chooses among options code builds; it never produces text, keys or
+  commands. Exact inputs come from the mission (`Values:`, quoted literals,
+  `Press:`).
+- Decision thresholds live only in `src/desktop_mcp/decide.py`.
+- Never add shell execution. `Launch:` and `launch` take an argv list.
+- Errors are `{"ok": false, "reason": "...", "message": "..."}`.
+- When a feature is removed, remove it completely: code, tests, docs, scripts.
+  No "X was removed" notes, rejection shims or tests that assert absence.
 
-## Model workflow
+## Checking changes
 
-- `desktop` is the only action surface. Do not add tools for individual
-  backends or apps.
-- For multi-step automation, write one Markdown mission and call `op=run`.
-  Jev selects bounded actions locally. Use status/cancel/resume for lifecycle.
-  Keep the calling model outside the action loop.
-- Prefer `role` + `name` or a tree `id` when it identifies the relevant control.
-  Ground visual input against fresh screenshots when semantic access is absent.
-- Use `set_value` for sliders and scroll bars. Use `wait` conditions instead of
-  sleeps. Use `force_pointer` for custom QML controls whose AT-SPI action does
-  nothing.
-- Hidden pages and invisible widgets are excluded from `observe` output; use
-  navigation actions to reveal a page instead of asking for a full tree.
+- `uv run pytest` for unit tests.
+- A change to questions or decision rules: run `scripts/replay.py` on saved
+  runs first, then `scripts/eval.py -n 3` and compare with the last results.
+- Open the produced `summary.md` and `contact-sheet.png` after a change; noisy
+  summaries and unhelpful frames are bugs.

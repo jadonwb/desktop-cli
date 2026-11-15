@@ -75,8 +75,8 @@ class CanvasApp(Gtk.Application):
             text(65, 132, 'Open Editor')
             return
         rect(40, 25, 150, 50, (.75, .8, .9))
-        text(65, 59, 'Home')
-        text(230, 59, 'Editor')
+        text(65, 59, '← Home')
+        text(230, 59, 'Editor — edit name, document and position')
         text(40, 115, 'Name')
         rect(40, 130, 500, 60, (.45, .65, .95) if self.editing else (.7, .7, .7))
         rect(43, 133, 494, 54, (1, 1, 1))

@@ -1,6 +1,7 @@
 """Explicit code-owned measurements; prose UI judgments belong to the caller."""
 from __future__ import annotations
 
+import json
 import math
 from typing import Any
 
@@ -33,8 +34,18 @@ def validate(spec: Any) -> dict:
     return spec
 
 
+def describe(spec: dict) -> str:
+    target = spec['target']
+    subject = f"{target.get('role', 'control')} “{target['name']}”" if 'name' in target else target['role']
+    if 'equals' in spec:
+        bound = f"= {json.dumps(spec['equals'])}"
+    else:
+        bound = ' and '.join(f"{'≥' if k == 'min' else '≤'} {spec[k]}" for k in ('min', 'max') if k in spec)
+    return f"{spec['property']} of {subject} {bound}"
+
+
 def evaluate(spec: dict, state: dict, history: list[dict]) -> dict:
-    result = {'method': 'deterministic', 'assertion': spec, 'expectation': str(spec), 'status': 'failed'}
+    result = {'method': 'deterministic', 'assertion': spec, 'expectation': describe(spec), 'status': 'failed'}
     nodes = [n for n in state.get('tree', []) if all(n.get(k) == v for k, v in spec['target'].items())]
     prop = spec['property']
     if state.get('tree_error') or len(nodes) > 1 or (not nodes and prop != 'present'):

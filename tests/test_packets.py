@@ -1,6 +1,6 @@
 import random
 
-from desktop_mcp.packets import control_signature, packet, scroll_step, visible_tree
+from desktop_mcp.packets import control_signature, packet, visible_tree
 
 
 def test_late_target_control_and_nearby_context_survive_compaction():
@@ -55,12 +55,6 @@ def test_label_context_menu_actions_do_not_exhaust_control_budget():
     assert result['selection']['controls_complete']
     assert result['selection']['source_controls'] == 0
 
-
-def test_scroll_policy_is_bounded_and_refines_on_reversal():
-    assert scroll_step(0.1) == 6
-    assert scroll_step(0.5) == 3
-    assert scroll_step(0.9) == 1
-    assert scroll_step(0.1, reversed_direction=True) == 1
 
 
 def test_nested_viewport_clips_offscreen_rows_and_keeps_partial_targets():

@@ -1,55 +1,60 @@
 import json
-from pathlib import Path
 
 from PIL import Image
 
-from desktop_mcp.evidence import Bundle, make_sheet, select_expression
+from desktop_mcp.evidence import Bundle, make_sheet, summary
 
 
-def test_capture_clock_parser_and_pts_validation():
-    from desktop_mcp.evidence import capture_timestamps, capture_timeline_matches
-    stamps = capture_timestamps('zwlr_screencopy_frame_v1@9.ready(1, 7, 500000000)\n'
-                               'zwlr_screencopy_frame_v1#9.ready(1, 7, 516666666)\n'
-                               'wl_callback@9.done(42)')
-    assert stamps == [((1 << 32) + 7)*10**9 + 500000000,
-                      ((1 << 32) + 7)*10**9 + 516666666]
-    assert capture_timeline_matches(stamps, [0, .017])
-    assert not capture_timeline_matches(stamps, [0, .15])
-    assert not capture_timeline_matches(stamps[::-1], [0, .017])
-    assert not capture_timeline_matches([], [0])
+def report(bundle, **extra):
+    return {"run_id": "r", "status": "completed", "purpose": "Synthetic", "actions": 1, "elapsed_ms": 1500,
+            "evidence": str(bundle.path), "failure": None,
+            "verification": {"status": "needs_agent_verification"}, "milestones": [], **extra}
 
 
-def test_contact_sheet_is_present_and_labelled(tmp_path):
-    bundle = Bundle('test', tmp_path)
-    source = tmp_path/'source.png'
-    Image.new('RGB',(640,360),'green').save(source)
-    bundle.frame(str(source),'synthetic')
-    bundle.contact_sheet()
-    with Image.open(bundle.path/'contact-sheet.png') as image:
-        assert image.size == (1152,240)
-    bundle.save({'status':'completed','milestones':[]})
-    assert json.loads((bundle.path/'run.json').read_text())['frames'][0]['label']=='synthetic'
+def test_frames_are_numbered_and_sheeted(tmp_path):
+    bundle = Bundle("test", tmp_path)
+    source = tmp_path / "source.png"
+    Image.new("RGB", (640, 360), "green").save(source)
+    other = tmp_path / "other.png"
+    Image.new("RGB", (640, 360), "red").save(other)
+    first = bundle.frame(str(source), "first")
+    second = bundle.frame(str(other), "second")
+    assert (first["number"], second["number"]) == (1, 2)
+    # An unchanged screen is cited, not stored twice.
+    assert bundle.frame(str(other), "repeat") is second
+    bundle.save(report(bundle))
+    with Image.open(bundle.path / "contact-sheet.png") as image:
+        assert image.size == (1152, 240)
+    assert [f["label"] for f in json.loads((bundle.path / "run.json").read_text())["frames"]] == ["first", "second"]
 
 
-def test_motion_sheet_retains_source_pts_labels(tmp_path):
-    source = tmp_path/'source.png'
-    Image.new('RGB',(640,360),'blue').save(source)
-    frames = [{'path':str(source),'pts_s':i/60,'run_ms':1000+i/60*1000} for i in range(16)]
-    target=tmp_path/'motion.png'
-    make_sheet(frames,target)
+def test_decision_images_stay_off_the_contact_sheet(tmp_path):
+    bundle = Bundle("test", tmp_path)
+    source = tmp_path / "source.png"
+    Image.new("RGB", (64, 64)).save(source)
+    path = bundle.decision_image(str(source))
+    assert "decisions" in path and bundle.frames == []
+
+
+def test_summary_cites_actions_and_checks_by_frame(tmp_path):
+    bundle = Bundle("test", tmp_path)
+    step = {"index": 1, "instruction": "Disable Smooth scrolling.", "status": "completed",
+            "actions": [{"summary": "toggled “Smooth scrolling” (check box)", "t_ms": 600, "changed": True, "frame": 1}],
+            "checks": [{"method": "deterministic", "status": "passed", "expectation": "checked of check box “Smooth scrolling” = false",
+                        "observed": False},
+                       {"method": "agent", "status": "pending", "expectation": "The switch looks off.",
+                        "evidence": {"frame": 2}}]}
+    text = summary(report(bundle, milestones=[step]))
+    assert "## 1. Disable Smooth scrolling. — completed" in text
+    assert "- (0.6s) toggled “Smooth scrolling” (check box) → #1" in text
+    assert "- ✓ Assert checked of check box “Smooth scrolling” = false (observed false)" in text
+    assert "- ? Expect: The switch looks off. — review #2" in text
+
+
+def test_sheet_dimensions(tmp_path):
+    source = tmp_path / "source.png"
+    Image.new("RGB", (640, 360), "blue").save(source)
+    target = tmp_path / "sheet.png"
+    make_sheet([(str(source), f"{i}") for i in range(7)], target)
     with Image.open(target) as image:
-        assert image.size == (1536,960)
-
-
-def test_long_frame_selection_has_bounded_expression_depth():
-    expression = select_expression(list(range(1000)))
-    depth = maximum = 0
-    for character in expression:
-        if character == '(':
-            depth += 1
-            maximum = max(maximum, depth)
-        elif character == ')':
-            depth -= 1
-    assert depth == 0
-    assert maximum <= 11
-    assert expression.count('eq(n\\,') == 1000
+        assert image.size == (1536, 480)

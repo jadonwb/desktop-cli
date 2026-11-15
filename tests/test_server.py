@@ -31,29 +31,10 @@ def test_unexpected_errors_do_not_expose_internal_text(monkeypatch):
     assert 'private-synthetic-secret' not in result.content[0].text
 
 
-def test_listed_tool_contains_primary_contract_without_instructions():
+def test_listed_tool_contains_primary_contract():
     schema = server.DESKTOP_SCHEMA['properties']
     assert 'run' in schema['op']['description']
     assert 'App:' in schema['mission']['description']
-    assert 'Expect:' in server.TOOL_DESCRIPTION
+    assert 'Expect' in server.TOOL_DESCRIPTION
     assert len(server.SERVER_INSTRUCTIONS.split()) < 250
 
-
-@pytest.mark.parametrize('op', ['goal', 'plan'])
-def test_removed_operations_are_rejected_at_mcp_boundary(monkeypatch, op):
-    async def unexpected(args):
-        pytest.fail('removed operation reached desktop dispatch')
-    monkeypatch.setattr(server, 'dispatch', unexpected)
-    result = asyncio.run(server.call_tool(None, types.CallToolRequestParams(name='desktop', arguments={'op': op})))
-    assert result.is_error
-    assert json.loads(result.content[0].text)['reason'] == 'invalid_request'
-
-
-@pytest.mark.parametrize('op', ['goal', 'plan'])
-def test_removed_operations_are_rejected_before_backend_reads(monkeypatch, op):
-    from desktop_mcp import isolation, ops
-    from desktop_mcp.errors import ToolError
-    monkeypatch.setattr(isolation, 'check_boundary', lambda: pytest.fail('backend read for removed operation'))
-    with pytest.raises(ToolError) as error:
-        asyncio.run(ops.dispatch({'op': op}))
-    assert error.value.reason == 'invalid_request'

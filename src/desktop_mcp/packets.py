@@ -109,12 +109,3 @@ def control_signature(state: dict[str, Any]) -> str:
     content = {'controls': controls, 'active': {k: active.get(k) for k in ('address', 'pid')},
                'tree_error': state.get('tree_error')}
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
-
-
-def scroll_step(near_probability: float, *, reversed_direction: bool = False) -> int:
-    """Code-owned coarse/fine policy; Jev supplies only the proximity judgment."""
-    if reversed_direction or near_probability >= 0.7:
-        return 1
-    if near_probability <= 0.3:
-        return 6
-    return 3

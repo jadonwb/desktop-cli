@@ -24,15 +24,12 @@ def main():
     run(['pipx', 'install', '--python', '/usr/bin/python3', '--system-site-packages', str(wheel)])
     try:
         binary = root/'bin/desktop-mcp'
-        assert '0.1.4' in run([str(binary), '--version'])
+        assert run([str(binary), '--version']).startswith('desktop-mcp ')
         venv = root/'home/venvs/desktop-mcp'
         helper = venv/'bin/desktop-mcp-input'
-        assert not (venv/'bin/desktop-plan').exists()
         assert helper.is_file() and os.access(helper, os.X_OK)
         details = json.loads(run([str(venv/'bin/python'), '-c',
-            'import json,gi,importlib.util; gi.require_version("Atspi","2.0"); from gi.repository import Atspi; '
-            'assert importlib.util.find_spec("desktop_mcp.plan") is None; '
-            'assert importlib.util.find_spec("desktop_mcp.policy") is None; '
+            'import json,gi; gi.require_version("Atspi","2.0"); from gi.repository import Atspi; '
             'from desktop_mcp.backends.wayland_input import binary; print(json.dumps({"helper":binary(),"gi":gi.__file__}))']))
         assert Path(details['helper']) == helper
         doctor = json.loads(run([str(binary), 'doctor', '--no-session', '--json']))

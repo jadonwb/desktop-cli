@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 import asyncio
 import math
-import os
 from typing import Any
 
 from .backends import atspi, capture, hyprland, input, jev
@@ -176,8 +175,6 @@ def _tree_summary(tree: list[dict[str, Any]], app: str, active: dict[str, Any] |
 
 def observe(args: dict[str, Any]) -> dict[str, Any]:
     include = set(args.get("include") or ["windows"])
-    if "text" in include:
-        raise ToolError("invalid_request", "terminal text capture has been removed")
     windows = hyprland.clients()
     active = hyprland.active()
     selector = args.get("window") or args.get("app")
@@ -738,8 +735,6 @@ async def dispatch(args: dict[str, Any]) -> dict[str, Any]:
     if op not in ("status", "cancel"):
         from .isolation import check_boundary
         check_boundary()
-    if os.environ.get("DESKTOP_MCP_FAIL_ON_INPUT") == "1" and op in ("act", "find"):
-        raise ToolError("action_not_supported", "monitored live mode restricts mutations to guarded missions")
 
     started = time.perf_counter()
     if op in ("run", "status", "cancel", "resume"):
@@ -747,10 +742,10 @@ async def dispatch(args: dict[str, Any]) -> dict[str, Any]:
         data = await runner.dispatch(args)
         return {"ok": data["status"] in ("running", "completed"), "op": op, "data": data,
                 "meta": {"elapsed_ms": int((time.perf_counter() - started) * 1000)}}
-    from .runner import lease
+    from .runner import Lease
     if op in ("act", "find"):
         def locked():
-            with lease():
+            with Lease():
                 return HANDLERS[op](args)
         data = await asyncio.to_thread(locked)
     else:

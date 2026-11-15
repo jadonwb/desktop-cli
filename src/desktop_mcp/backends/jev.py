@@ -1,10 +1,9 @@
-"""Jev visual fallback: Box/Noul on a window screenshot.
+"""TypeSafe System One (Jev) client.
 
-Called only by ``find`` and the ``description`` path of ``act``. This is an
-internal resolver, never a second MCP tool.
-
-Jev always returns a box, even when the target is absent, so every Box question
-is paired with a Noul presence question and gated on its probability.
+``decide`` sends one question batch for the mission runner; ``find`` locates a
+described target for the ``find``/``act`` primitives. Jev always returns a box,
+even when the target is absent, so every Box question is paired with a Noul
+presence question and gated on its probability.
 """
 
 from __future__ import annotations
@@ -120,11 +119,7 @@ def decide(
     images: dict[str, str] | None = None,
     timeout: float | None = None,
 ) -> dict[str, Any]:
-    """Send a mixed question batch and return the raw System One response.
-
-    The mission runner supplies action/progress questions; `find` stays the
-    narrow visual resolver.
-    """
+    """Send a question batch and return the raw System One response."""
     payload: dict[str, Any] = {
         "model": str(config.get("typesafe_model")),
         "state": state,

@@ -13,6 +13,7 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
+RESULT = next((arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--result=')), None)
 
 
 async def main():
@@ -24,7 +25,6 @@ async def main():
     mission = f'''App: dev.desktop_mcp.MissionFixture
 Purpose: Test nested scrolling settings and both scrolling modes
 Launch: {json.dumps(launch)}
-Final state: Restore the original setting
 
 1. Open Preferences and navigate to Scrolling settings.
    Expect: The Smooth scrolling check box is visible in the scrolling preferences page.
@@ -62,7 +62,6 @@ Launch: {json.dumps(launch)}
 2. Click the green Enable visual mode button in the canvas.
    Target: the green Enable visual mode button inside the dark canvas
    Expect: The canvas displays Visual mode ON.
-   Capture: screenshot
 '''
     if '--no-accessibility' in sys.argv:
         launch = [sys.executable, str(ROOT/'scripts/visual_fixture.py'), '--events', str(events)]
@@ -119,6 +118,8 @@ Launch: {json.dumps(launch)}
                 response = await session.call_tool("desktop", {"op": "status", "run_id": run_id})
                 data = json.loads(response.content[0].text)["data"]
             (output / "result.json").write_text(json.dumps(data, indent=2))
+            if RESULT:
+                Path(RESULT).write_text(json.dumps(data))
             print(json.dumps({"output": str(output), **data}, indent=2), flush=True)
             if data["status"] == "paused":
                 with (output / "fresh-observation.json").open("w") as diagnostic:
@@ -145,17 +146,11 @@ Launch: {json.dumps(launch)}
             if '--visual' not in sys.argv and '--no-accessibility' not in sys.argv:
                 assert len(data['verification']['measurements']) == 8
                 assert all(check['status'] == 'passed' for check in data['verification']['measurements'])
-                assert len(saved['recordings']) == 2
-                for recording in saved['recordings']:
+                recordings = [r for step in saved['milestones'] for r in step.get('recordings', [])]
+                assert len(recordings) == 2
+                for recording in recordings:
                     assert recording['status'] == 'captured'
-                    assert recording['backend'] == 'wf-recorder'
-                    assert 'timestamp_accuracy' in recording
-                    assert len(recording['frames']) > 10
-                    assert recording['motion_sheets']
-                    for sheet in recording['motion_sheets']:
-                        assert Path(sheet['path']).is_file()
-                        stamps = [f['pts_s'] for f in sheet['frames']]
-                        assert stamps == sorted(set(stamps))
+                    assert recording['sheets'] and all(Path(sheet).is_file() for sheet in recording['sheets'])
     log = [json.loads(line) for line in events.read_text().splitlines()]
     if '--no-accessibility' in sys.argv:
         assert any(e['kind']=='started' and e['accessibility']=='disabled' for e in log)

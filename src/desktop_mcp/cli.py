@@ -4,16 +4,15 @@ With no arguments it runs the MCP stdio server, which is what an MCP client
 expects. Subcommands provide the checks a person runs by hand:
 
     desktop-mcp              run the MCP stdio server
+    desktop-mcp --isolated   run it on a private headless desktop
     desktop-mcp doctor       check the install, session, and credentials
     desktop-mcp --version    print the version
 """
 
 from __future__ import annotations
 
-import sys
 import os
-import argparse
-import json
+import sys
 
 from . import __version__
 
@@ -23,7 +22,6 @@ desktop-mcp {version}
 usage:
   desktop-mcp                 run the MCP stdio server
   desktop-mcp --isolated      run on a private headless desktop
-  desktop-mcp --live-test --input-device /dev/input/eventN [...]  opt-in interference detection
   desktop-mcp doctor [opts]   check the install, session, and credentials
   desktop-mcp --version       print the version
 
@@ -43,17 +41,6 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     command = args[0]
-
-    if command == "--live-test":
-        parser = argparse.ArgumentParser(description="Monitor explicitly authorized input devices during missions")
-        parser.add_argument('--live-test', action='store_true')
-        parser.add_argument('--input-device', action='append', required=True)
-        parsed = parser.parse_args(args)
-        os.environ['DESKTOP_MCP_INPUT_DEVICES'] = json.dumps(parsed.input_device)
-        os.environ['DESKTOP_MCP_FAIL_ON_INPUT'] = '1'
-        from .server import main as run_server
-        run_server()
-        return
 
     if command == "--isolated":
         if len(args) != 1:

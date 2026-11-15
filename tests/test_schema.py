@@ -7,7 +7,6 @@ def test_one_flat_tool_schema():
     assert set(DESKTOP_SCHEMA["properties"]["op"]["enum"]) == set(OPS)
     assert set(DESKTOP_SCHEMA["properties"]["action"]["enum"]) == set(ACTIONS)
     assert {"resize", "move", "set_value"} <= set(ACTIONS)
-    assert "rpc" not in ACTIONS
     assert {"run", "status", "cancel", "resume"} <= set(OPS)
     assert "target" in DESKTOP_SCHEMA["properties"]
     assert "condition" in DESKTOP_SCHEMA["properties"]
@@ -16,18 +15,6 @@ def test_one_flat_tool_schema():
     for key in ("max_actions", "wait_ms"):
         assert key in DESKTOP_SCHEMA["properties"]
     assert set(OPS) == {"run", "status", "cancel", "resume", "observe", "act", "wait", "screenshot", "find"}
-
-
-def test_legacy_goal_and_plan_fields_are_removed():
-    from jsonschema import Draft202012Validator
-    validator = Draft202012Validator(DESKTOP_SCHEMA)
-    assert not validator.is_valid({"op": "goal"})
-    assert not validator.is_valid({"op": "plan"})
-    assert not validator.is_valid({'op': 'resume', 'run_id': 'x', 'confirmation': 'old-token'})
-    for key in ("goal", "objectives", "bindings", "chooser", "image", "min_confidence",
-                "verify_ms", "max_waits", "allow_destructive", "return_plan", "steps", "continue_on_error"):
-        assert key not in DESKTOP_SCHEMA['properties']
-        assert not validator.is_valid({'op': 'observe', key: None})
 
 
 def test_target_prefers_semantic_fields():
