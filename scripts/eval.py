@@ -5,7 +5,8 @@
     uv run python scripts/eval.py -n 5 semantic visual
 
 A run passes when mission_test.py's fixture oracle passes. The table reports the
-pass count and median wall time, actions and Jev calls per variant.
+pass count and median run time (the mission itself), wall time (including
+isolated-session startup), actions and Jev calls per variant.
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ def run_once(flags: list[str]) -> dict:
     result.unlink()
     return {"passed": process.returncode == 0, "wall_s": time.monotonic() - started,
             "status": data.get("status"), "actions": data.get("actions"),
+            "run_s": data["elapsed_ms"] / 1000 if "elapsed_ms" in data else None,
             "decisions": data.get("decisions"), "reason": (data.get("failure") or {}).get("reason")}
 
 
@@ -45,7 +47,7 @@ def main() -> None:
     subprocess.run(["opencode-announce", "Testing desktop-mcp reliability",
                     f"{args.n} isolated runs each of {', '.join(args.variants)} on a hidden private compositor."],
                    stdin=subprocess.DEVNULL, check=False)
-    print(f"{'variant':10} {'pass':>5} {'wall s':>7} {'actions':>7} {'jev':>4}  outcomes")
+    print(f"{'variant':10} {'pass':>5} {'run s':>6} {'wall s':>7} {'actions':>7} {'jev':>4}  outcomes")
     for name in args.variants:
         runs = [run_once(VARIANTS[name]) for _ in range(args.n)]
 
@@ -54,7 +56,7 @@ def main() -> None:
             return f"{statistics.median(values):.1f}" if values else "-"
 
         outcomes = ", ".join(r["status"] if r["passed"] else f"{r['status']}:{r['reason']}" for r in runs)
-        print(f"{name:10} {sum(r['passed'] for r in runs):>2}/{len(runs):<2} {median('wall_s'):>7} "
+        print(f"{name:10} {sum(r['passed'] for r in runs):>2}/{len(runs):<2} {median('run_s'):>6} {median('wall_s'):>7} "
               f"{median('actions'):>7} {median('decisions'):>4}  {outcomes}", flush=True)
 
 

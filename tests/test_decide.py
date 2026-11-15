@@ -41,6 +41,17 @@ def test_visual_action_needs_a_visible_target_box():
     assert decision.kind == "act" and decision.target["left"] == .1
 
 
+def test_visual_scroll_uses_the_scroll_area_box():
+    scroll = Option("visual_scroll_down", "Scroll down", {"action": "scroll", "direction": "down"})
+    area = {"box": {"left": .3, "top": .3, "right": .7, "bottom": .7}}
+    answers = choose(scroll, [scroll], target_visible={"noul": .9}, target_box=BOX)
+    assert d.decide(answers, [scroll]).reason == "target_not_found"
+    answers.update(scroll_visible={"noul": .9}, scroll_box=area)
+    assert d.decide(answers, [scroll]).target == area["box"]
+    _, questions, _ = d.request("Scroll.", None, {}, [scroll], [], {}, "/x.png")
+    assert {"scroll_visible", "scroll_box"} <= set(questions)
+
+
 def test_drag_needs_a_destination():
     offered = [DRAG]
     answers = choose(DRAG, offered, target_visible={"noul": .9}, target_box=BOX)

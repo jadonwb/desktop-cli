@@ -94,6 +94,12 @@ def request(instruction: str, target_hint: str | None, observation: dict[str, An
             **context, "question": "Is the control, field or region the next image-grounded step needs visible in `current_frame`?"}}
         questions["target_box"] = {"type": "box", "instructions": {
             **context, "question": "Where in `current_frame` is the control, field or region the next step acts on?"}}
+        if any(o.visual and o.payload.get("action") == "scroll" for o in offered):
+            questions["scroll_visible"] = {"type": "noul", "instructions": {
+                **context, "question": "Is the content area the milestone needs to scroll visible in `current_frame`?"}}
+            questions["scroll_box"] = {"type": "box", "instructions": {
+                **context, "question": "Where in `current_frame` is the scrollable content area the milestone needs "
+                                       "to scroll? Box the whole scrollable area, not nearby controls."}}
         if any(o.payload.get("action") == "drag" for o in offered):
             questions["destination_visible"] = {"type": "noul", "instructions": {
                 **context, "question": "Is the place the milestone drags to visible in `current_frame`?"}}
@@ -144,8 +150,10 @@ def decide(answers: dict[str, Any], offered: list[Option]) -> Decision:
         return Decision("pause", option, "uncertain", done, chosen)
     decision = Decision("act", option, done=done, chosen=chosen)
     if option.visual:
-        decision.target = _box(answers, "target_box")
-        if _p(answers, "target_visible") < VISIBLE_AT or decision.target is None:
+        # Scrolling needs the content area, not the control a click would hit.
+        kind = "scroll" if option.payload["action"] == "scroll" else "target"
+        decision.target = _box(answers, f"{kind}_box")
+        if _p(answers, f"{kind}_visible") < VISIBLE_AT or decision.target is None:
             return Decision("pause", option, "target_not_found", done, chosen)
         if option.payload["action"] == "drag":
             decision.destination = _box(answers, "destination_box")
