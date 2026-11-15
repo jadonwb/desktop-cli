@@ -51,14 +51,14 @@ if (( INSTALL_SYSTEM )); then
   if command -v pacman >/dev/null 2>&1; then
     packages=(python uv python-gobject at-spi2-core grim wtype libnotify rust pkgconf wayland)
     if (( WITH_OPTIONAL )); then
-      packages+=(wf-recorder ffmpeg jq)
+      packages+=(wf-recorder ffmpeg)
     fi
     echo "Installing host packages with pacman: ${packages[*]}"
     sudo pacman -S --needed "${packages[@]}"
   elif command -v apt-get >/dev/null 2>&1; then
     packages=(python3 python3-venv python3-gi gir1.2-atspi-2.0 at-spi2-core grim wtype libnotify-bin pkg-config libwayland-dev)
     if (( WITH_OPTIONAL )); then
-      packages+=(wf-recorder ffmpeg jq)
+      packages+=(wf-recorder ffmpeg)
     fi
     echo "Installing host packages with apt: ${packages[*]}"
     sudo apt-get update
@@ -66,7 +66,7 @@ if (( INSTALL_SYSTEM )); then
   elif command -v dnf >/dev/null 2>&1; then
     packages=(python3 python3-gobject at-spi2-core grim wtype libnotify cargo rust pkgconf-pkg-config wayland-devel)
     if (( WITH_OPTIONAL )); then
-      packages+=(wf-recorder ffmpeg jq)
+      packages+=(wf-recorder ffmpeg)
     fi
     echo "Installing host packages with dnf: ${packages[*]}"
     sudo dnf install -y "${packages[@]}"

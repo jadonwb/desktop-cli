@@ -23,8 +23,8 @@ def run_script(script, env, *args):
                           timeout=10)
 
 
-@pytest.mark.parametrize("manifest", ["format=1\n", "udev_rule_created=1\n"])
-def test_release_dry_run_skips_native_tools_and_accepts_old_manifest(tmp_path, manifest):
+def test_release_dry_run_skips_native_tools(tmp_path):
+    manifest = "format=1\n"
     release = tmp_path / "release"
     release.mkdir()
     installer = release / "install.sh"

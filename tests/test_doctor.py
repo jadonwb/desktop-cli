@@ -72,7 +72,6 @@ def _stub_checks(monkeypatch, failed: bool = False):
     monkeypatch.setattr(doctor, "_hyprland", lambda: check("hyprland", True))
     monkeypatch.setattr(doctor, "_binary", lambda name, **kwargs: check(name, True))
     monkeypatch.setattr(doctor, "_pointer_helper", lambda: check("pointer", True))
-    monkeypatch.setattr(doctor, "_image_support", lambda: check("image", True, required=False))
     monkeypatch.setattr(doctor, "_credentials", lambda: check("credentials", True, required=False))
     monkeypatch.setattr(doctor, "_config_permissions", lambda: [])
     monkeypatch.setattr(doctor, "_session", lambda: [])

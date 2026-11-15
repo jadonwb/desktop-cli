@@ -31,9 +31,6 @@ WHEEL_OVERRIDE=""
 WHEELHOUSE_OVERRIDE=""
 PREFIX_OVERRIDE=""
 BIN_OVERRIDE=""
-UDEV_RULE_CREATED=0
-UDEV_RULE_FILE=/etc/udev/rules.d/99-desktop-mcp-uinput.rules
-UDEV_RULE_CONTENT=""
 
 usage() {
   sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -432,21 +429,8 @@ else
   trap - EXIT
 fi
 
-# Record the items this installer created. The uninstaller removes these known
-# items and nothing else. The udev rule uses a unique filename so its ownership
-# is unambiguous; group membership is not recorded because it cannot be.
+# Record the items this installer created; the uninstaller removes only these.
 MANIFEST="$PREFIX/.desktop-mcp-install"
-# Retain ownership records from the previous installer without changing the rule.
-if [[ -f "$MANIFEST" ]]; then
-  old_created="$(grep '^udev_rule_created=' "$MANIFEST" | cut -d= -f2- || true)"
-  old_rule="$(grep '^udev_rule=' "$MANIFEST" | cut -d= -f2- || true)"
-  old_content="$(grep '^udev_rule_content=' "$MANIFEST" | cut -d= -f2- || true)"
-  if [[ "$old_created" == 1 && -n "$old_rule" && -n "$old_content" ]]; then
-    UDEV_RULE_CREATED=1
-    UDEV_RULE_FILE="$old_rule"
-    UDEV_RULE_CONTENT="$old_content"
-  fi
-fi
 if (( DRY_RUN )); then
   printf '  + write %s\n' "$MANIFEST"
 else
@@ -455,11 +439,6 @@ else
     printf 'version=%s\n' "$VERSION"
     printf 'prefix=%s\n' "$PREFIX"
     printf 'bin=%s\n' "$BIN_DIR/desktop-mcp"
-    printf 'udev_rule=%s\n' "$UDEV_RULE_FILE"
-    printf 'udev_rule_created=%s\n' "$UDEV_RULE_CREATED"
-    if (( UDEV_RULE_CREATED )); then
-      printf 'udev_rule_content=%s\n' "$UDEV_RULE_CONTENT"
-    fi
   } > "$MANIFEST"
   chmod 644 "$MANIFEST"
 fi

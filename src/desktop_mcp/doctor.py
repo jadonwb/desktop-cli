@@ -237,13 +237,11 @@ def _credentials() -> dict[str, Any]:
 
 def _optional_binaries() -> list[dict[str, Any]]:
     return [
-        _binary("jq", required=False, fix="install jq for the documented shell probes"),
+        _binary("wf-recorder", required=False, fix="install wf-recorder for Record: video"),
+        _binary("ffmpeg", required=False, fix="install ffmpeg for Record: frame sheets"),
+        _binary("ffprobe", required=False, fix="install ffmpeg for Record: frame sheets"),
         _binary("opencode-announce", required=False, fix="install opencode-announce for test announcements"),
     ]
-
-
-def _image_support() -> dict[str, Any]:
-    return _module("PIL", fix="install Pillow for screenshots and contact sheets")
 
 
 def run_checks(*, session: bool = True) -> dict[str, Any]:
@@ -254,7 +252,6 @@ def run_checks(*, session: bool = True) -> dict[str, Any]:
     checks: list[dict[str, Any]] = [
         _python_version(),
         _module("mcp", fix="uv sync"),
-        _module("pydantic", fix="uv sync"),
         _module("httpx", fix="uv sync"),
         _atspi() if session else _gi_import(),
         _binary("hyprctl", fix="install hyprland"),
@@ -263,7 +260,6 @@ def run_checks(*, session: bool = True) -> dict[str, Any]:
         _binary("wtype", fix="install wtype"),
         _pointer_helper(),
         _module("PIL", fix="uv sync"),
-        _image_support(),
         _credentials(),
         *_config_permissions(),
         *([] if not session else _session()),

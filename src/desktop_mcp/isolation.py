@@ -149,8 +149,11 @@ class IsolatedSession:
         for executable in ('Hyprland', 'hyprctl', 'dbus-daemon', 'grim'):
             if not shutil.which(executable):
                 raise ToolError('isolation_unavailable', f'isolated mode requires {executable}')
-        registry = next((p for p in (Path('/usr/lib/at-spi2-registryd'),
-                                    Path('/usr/libexec/at-spi2-registryd')) if p.is_file()), None)
+        registry = shutil.which('at-spi2-registryd') or next(
+            (str(p) for p in (Path('/usr/lib/at-spi2-registryd'), Path('/usr/libexec/at-spi2-registryd'),
+                              Path('/usr/lib/at-spi2-core/at-spi2-registryd')) if p.is_file()), None)
+        if registry is None:
+            raise ToolError('isolation_unavailable', 'isolated mode requires at-spi2-registryd (at-spi2-core)')
         host = dict(os.environ)
         display = Path(host.get('WAYLAND_DISPLAY', ''))
         if not display.is_absolute():
@@ -176,8 +179,7 @@ class IsolatedSession:
             self.launch(['dbus-daemon', f'--config-file={config}', '--nofork', '--nopidfile'])
         self.wait_for(lambda: (self.root/'atspi').is_socket() and (self.root/'bus').is_socket(),
                       'private buses did not start')
-        if registry is not None:
-            self.launch([str(registry)])
+        self.launch([registry])
         config = self.root/'hyprland.lua'
         config.write_text('hl.monitor({output="",mode="1280x720@60",position="auto",scale=1})\n'
                           'hl.config({animations={enabled=false},misc={disable_hyprland_logo=true,disable_splash_rendering=true}})\n')

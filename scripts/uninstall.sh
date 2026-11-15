@@ -6,10 +6,8 @@
 #   ./uninstall.sh --dry-run    print actions, change nothing
 #   --prefix DIR --bin-dir DIR  match a custom install
 #
-# It removes the command wrapper, the venv, and the udev rule only when the
-# install manifest says this installer created them and their content still
-# matches. Group membership, host packages, the ydotool service, and credentials
-# are left alone.
+# It removes the command wrapper and the venv only when the install manifest
+# says this installer created them. Host packages and credentials are left alone.
 set -euo pipefail
 IFS=$'\n\t'
 umask 022
@@ -158,29 +156,6 @@ else
   warn "left $PREFIX/venv alone: it is not the venv this installer created"
 fi
 
-# The udev rule is removed only when the manifest says this installer created it
-# and the file still has exactly the rule it wrote. A user could have set up
-# /dev/uinput separately; that rule is never touched.
-udev_rule="$(manifest udev_rule)"
-udev_created="$(manifest udev_rule_created)"
-udev_content="$(manifest udev_rule_content)"
-if [[ "$udev_created" == "1" && -n "$udev_rule" ]]; then
-  if [[ ! -e "$udev_rule" ]]; then
-    note "udev rule already absent: $udev_rule"
-  elif [[ "$(cat "$udev_rule")" == "$udev_content" ]]; then
-    run_root rm -f "$udev_rule"
-    echo "  $label $udev_rule"
-    run_root udevadm control --reload-rules || warn "could not reload udev rules"
-    if [[ -e /dev/uinput ]]; then
-      run_root udevadm trigger /dev/uinput || warn "could not trigger /dev/uinput"
-    fi
-  else
-    warn "left $udev_rule alone: its content changed since install"
-  fi
-elif [[ -n "$udev_rule" && -e "$udev_rule" ]]; then
-  echo "  left $udev_rule: this install did not create it"
-fi
-
 if (( manifest_present && (wrapper_ok || prefix_ok) )); then
   run rm -f "$MANIFEST"
   if (( ! DRY_RUN )) && [[ -d "$PREFIX" && -z "$(ls -A "$PREFIX")" ]]; then
@@ -192,7 +167,6 @@ fi
 cat <<EOF
 
 Left unchanged:
-  /dev/uinput group membership
-  host packages, ydotool service, credentials
+  host packages and credentials
 
 EOF
