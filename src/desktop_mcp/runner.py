@@ -367,9 +367,10 @@ class Run:
         inner = refined_box(answers)
         self.bundle.event("refine", state=state, questions=questions, images=images, answers=answers,
                           region=region, elapsed_ms=round((time.monotonic() - started) * 1000))
-        if inner is None:
-            return Decision("pause", decision.option, "target_not_found", decision.done, decision.chosen)
-        decision.target = visual.uncrop(inner, region, image)
+        # The crop is an improvement attempt, not a gate: if it can't find the
+        # target, the full-frame box (already presence-checked) still stands.
+        if inner is not None:
+            decision.target = visual.uncrop(inner, region, image)
         return decision
 
     def ask(self, milestone: Milestone, observation: dict, offered: list[Option],
