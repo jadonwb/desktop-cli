@@ -29,6 +29,7 @@ synthetic fixtures alone would overfit.
 | `STEPS_PER_MILESTONE` | 20 | limit | decisions per milestone before `stalled` |
 | `REPEAT_STREAK` | 2 | default | same option at the same place chosen more times in a row than this stalls |
 | `SCROLL_STREAK` | 6 | default | the same for scrolls, which legitimately repeat |
+| `FOLLOW_LIMIT` | 5 | limit | windows one milestone may move through before it pauses |
 | `SPOT` | 0.03 | default | targets whose centers fall in the same 3%-of-window cell count as the same place for the streaks |
 | `max_actions` | 80 | limit | input actions per run (caller can set 1–500) |
 | `timeout_ms` | 120000 | limit | run time (caller can set 1000–600000) |
@@ -107,6 +108,12 @@ synthetic fixtures alone would overfit.
 
 Newest first. Each records what was decided, why, and the evidence.
 
+- **2026-11-16: Focus guarding only applies on a live desktop.** In an isolated
+  session nobody else can touch the session, so a focus change is the app's own
+  doing: the guard returns early and the run follows any focused window,
+  including a portal dialog in another process, up to `FOLLOW_LIMIT` per
+  milestone. On the live desktop the process check and same-process following
+  stay, because there the user really can take over.
 - **2026-11-16: A run follows its own app's dialogs.** omawrite raises a Save
   File window; the guard now compares the process, not the window address, and
   `observe` follows the focused window when it belongs to the same process,

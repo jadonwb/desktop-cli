@@ -93,7 +93,9 @@ run.json            the full report
 
 Runs longer than `wait_ms` (default 30 s) return `status: running`; poll with
 `op: status`. A paused run keeps the desktop lease: read its failure and frames,
-then `resume` or `cancel`. Focus leaving the target window pauses the run.
+then `resume` or `cancel`. On a live desktop, focus leaving the app pauses the
+run; in an isolated session the run follows whatever window has focus, so app
+dialogs and portal file pickers work without a special mission.
 
 | Run parameter | Default | Range |
 | --- | --- | --- |

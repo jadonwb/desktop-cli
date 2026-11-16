@@ -32,6 +32,7 @@ from .mission import Milestone, Mission, parse
 from .packets import control_signature, packet, visible_tree
 
 STEPS_PER_MILESTONE = 20
+FOLLOW_LIMIT = 5     # windows one milestone may move through before it pauses
 SETTLE_S, STABLE_S = 0.8, 0.12
 CLICK_ROLES = {"button", "toggle button", "check box", "combo box", "menu item",
                "page tab", "tab", "link", "radio button", "list item"}
@@ -151,6 +152,8 @@ class Run:
     cancel: threading.Event = field(default_factory=threading.Event)
     lock: threading.RLock = field(default_factory=threading.RLock)
     deadline: float = float("inf")
+    follows: int = 0
+    isolated: bool = field(default_factory=lambda: os.environ.get("DESKTOP_MCP_ISOLATED") == "1")
 
     # Reporting
 
@@ -188,7 +191,10 @@ class Run:
         if input_action and self.actions >= self.max_actions:
             raise ToolError("action_budget", "mission action budget exhausted")
         active = hyprland.active() or {}
-        # A dialog the app opens for itself is the same process; anything else is the user.
+        if self.isolated:
+            # The private session is ours: focus changes are the app's own doing,
+            # so only a dead target (caught by observe) is an error.
+            return
         if active.get("pid") != self.window.get("pid"):
             raise ToolError("user_interrupted", "focus left the target application; resume to continue")
 
@@ -199,7 +205,13 @@ class Run:
         main window when it closes.
         """
         active = hyprland.active() or {}
-        if active.get("pid") == self.window.get("pid") and active.get("address") != self.window.get("address"):
+        changed = active.get("address") and active.get("address") != self.window.get("address")
+        # In a private session any focused window is ours to use, including a
+        # portal dialog in another process; on the live desktop only the app's own.
+        if changed and (self.isolated or active.get("pid") == self.window.get("pid")):
+            if self.follows >= FOLLOW_LIMIT:
+                raise ToolError("uncertain", "focus moved through too many windows in this milestone")
+            self.follows += 1
             self.window = hyprland.match_window(active["address"])
             self.bundle.event("follow_window", title=self.window.get("title"))
         state = ops.observe({"app": self.app, "include": ["tree"], "max_nodes": 300,
@@ -300,6 +312,7 @@ class Run:
         last, streak = None, 0
         last_target = None  # frame box of the last image-grounded action in this milestone
         last_drag, drags = None, 0
+        self.follows = 0
         start_image = None
         blocked: set[str] = set()
         use_images = self.images == "always"

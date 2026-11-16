@@ -82,6 +82,7 @@ def app(monkeypatch, tmp_path):
     monkeypatch.setattr(runner.wayland_input, "interrupt", lambda: None)
     monkeypatch.setattr(runner.jev, "configured", lambda: True)
     monkeypatch.setattr(runner, "SETTLE_S", 0.05)
+    monkeypatch.setattr(runner, "check_boundary", lambda: None)
     monkeypatch.setattr(decide, "REFINE_BELOW", 0)  # tests opt in to the closer look
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     runner.RUNS.clear()
@@ -295,3 +296,30 @@ def test_small_click_target_is_relocated_on_a_crop(app, monkeypatch, tmp_path):
                                           "mission": "App: fixture\n1. Click Light.\n   Expect: Light.\n"}))
     assert result["status"] == "completed", result["failure"]
     assert app.clicks[0] == {"x": 288, "y": 126}  # the refined box, not the first one
+
+
+def test_isolation_does_not_treat_a_focus_change_as_user_takeover(app, monkeypatch):
+    app.focused = False
+    monkeypatch.setenv("DESKTOP_MCP_ISOLATED", "1")
+    jev = Jev(app, ["Preferences"])
+    jev.done = lambda: app.page == "preferences"
+    monkeypatch.setattr(runner.jev, "decide", jev)
+    result = start("App: fixture\n1. Open Preferences.\n   Expect: Open.\n")
+    assert result["status"] == "completed", result["failure"]
+
+
+def test_isolation_follows_a_window_from_another_process(monkeypatch, tmp_path):
+    monkeypatch.setenv("DESKTOP_MCP_ISOLATED", "1")
+    dialog = {"address": "0x9", "pid": 99, "title": "Save File", "class": "fixture"}
+    seen = []
+    monkeypatch.setattr(runner.hyprland, "active", lambda: dialog)
+    monkeypatch.setattr(runner.hyprland, "match_window", lambda address: dialog)
+    monkeypatch.setattr(runner.ops, "observe",
+                        lambda args: seen.append(run.window["title"]) or {"tree": [], "active": dialog})
+    from desktop_mcp.evidence import Bundle
+    from desktop_mcp.mission import parse
+    run = runner.Run("follow", parse("App: fixture\n1. Go.\n   Expect: Done."), Bundle("follow", tmp_path))
+    run.window = dict(WINDOW)
+    run.observe()
+    # A portal dialog belongs to another process; in isolation it is still ours to use.
+    assert seen == ["Save File"] and run.follows == 1
