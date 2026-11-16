@@ -64,6 +64,17 @@ synthetic fixtures alone would overfit.
 
 ## Open issues
 
+- **Generic visual clicks look like repeats (blocks the Aether test).** On
+  the screenshot path every click has the same label ("Click the control the
+  milestone needs next"), and the per-option question's false criterion says
+  "repeats an action in `recent_actions`". After one click Jev scores the next,
+  different click 0.60 (below `ACT_AT`), so the run pauses. Replayed on the
+  saved Aether decision, 3 trials each: current wording 0.60–0.62; without the
+  repeat clause 0.70–0.77; without `recent_actions` 0.75–0.80. Candidate fix:
+  drop the repeat clause for image-grounded options (same-place repeats are
+  already bounded by `REPEAT_STREAK`). Check with replay on the
+  no-accessibility runs, then eval, before landing.
+
 - **Scroll milestone borderline.** After one scroll on the no-accessibility
   fixture, `done` lands near 0.68 and the scroll option near 0.32 in about 1 of
   5 runs, which pauses as uncertain. A truth-table row "done ≥ 0.5 and every
