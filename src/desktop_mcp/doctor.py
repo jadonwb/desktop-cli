@@ -239,7 +239,6 @@ def _optional_binaries() -> list[dict[str, Any]]:
         _binary("wf-recorder", required=False, fix="install wf-recorder for Record: video"),
         _binary("ffmpeg", required=False, fix="install ffmpeg for Record: frame sheets"),
         _binary("ffprobe", required=False, fix="install ffmpeg for Record: frame sheets"),
-        _binary("opencode-announce", required=False, fix="install opencode-announce for test announcements"),
     ]
 
 

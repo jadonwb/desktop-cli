@@ -88,18 +88,57 @@ def private_environment(root: Path, evidence: Path, host: dict[str, str]) -> dic
                GTK_USE_PORTAL='0', GIO_USE_VFS='local', GSETTINGS_BACKEND='memory',
                XDG_SESSION_TYPE='wayland', XDG_CURRENT_DESKTOP='Hyprland',
                AQ_DRM_DEVICES='/dev/null', DESKTOP_MCP_ISOLATED='1')
-    for name in ('CONFIG', 'DATA', 'CACHE'):
-        path = root / name.lower()
-        path.mkdir(mode=0o700)
+    # Private config/data/cache live beside the evidence, on the home
+    # filesystem, so Config: copies can be reflinks (near-instant on btrfs).
+    home = Path(host.get('HOME', str(Path.home())))
+    for name, default in (('CONFIG', '.config'), ('DATA', '.local/share'), ('STATE', '.local/state'),
+                          ('CACHE', '.cache')):
+        path = evidence / 'home' / name.lower()
+        path.mkdir(mode=0o700, parents=True)
+        env[f'DESKTOP_MCP_HOST_{name}_HOME'] = host.get(f'XDG_{name}_HOME') or str(home / default)
         env[f'XDG_{name}_HOME'] = str(path)
-    env['XDG_STATE_HOME'] = str(evidence/'state')
+    # Run evidence outlives the session; app state copies do not.
+    env['DESKTOP_MCP_STATE_DIR'] = str(evidence/'state'/'desktop-mcp')
     return env
 
 
+def copy_config(launch: list[str]) -> list[dict[str, str]]:
+    """Give the private session a fresh copy of the config of the launched apps.
+
+    Every word of the Launch argv that names a folder in the host's
+    $XDG_CONFIG_HOME, $XDG_DATA_HOME or $XDG_STATE_HOME is copied there,
+    replacing any earlier copy: ["wezterm", "start", "--", "nvim"] copies wezterm's and nvim's config
+    and nvim's plugins. A top-level symlink is followed so the copy never points
+    back at the original. Outside isolation this does nothing: apps already see
+    the real config.
+    """
+    if os.environ.get('DESKTOP_MCP_ISOLATED') != '1':
+        return []
+    names = dict.fromkeys(Path(word).name for word in launch if word and not word.startswith('-'))
+    copied = []
+    for name in names:
+        if name in ('.', '..'):
+            continue
+        for kind in ('CONFIG', 'DATA', 'STATE'):
+            source = Path(os.environ[f'DESKTOP_MCP_HOST_{kind}_HOME']) / name
+            target = Path(os.environ[f'XDG_{kind}_HOME']) / name
+            if not source.is_dir():
+                continue
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            elif target.exists():
+                shutil.rmtree(target)
+            result = subprocess.run(['cp', '-a', '--reflink=auto', str(source.resolve()), str(target)],
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            if result.returncode:
+                raise ToolError('config_copy_failed', f'could not copy {source}', {'detail': result.stderr[-400:]})
+            copied.append({'source': str(source), 'copy': str(target)})
+    return copied
+
+
 class IsolatedSession:
-    def __init__(self, evidence: Path | None = None, *, announce: bool = True):
+    def __init__(self, evidence: Path | None = None):
         self.evidence = evidence
-        self.announce = announce
         self.root: Path | None = None
         self.env: dict[str, str] = {}
         self.processes: list[subprocess.Popen | OwnedCompositor] = []
@@ -168,11 +207,6 @@ class IsolatedSession:
         temporary_base = '/tmp/opencode' if Path('/tmp/opencode').is_dir() else '/tmp'
         self.root = Path(tempfile.mkdtemp(prefix='d', dir=temporary_base))
         self.env = private_environment(self.root, self.evidence, host)
-        if self.announce and shutil.which('opencode-announce'):
-            subprocess.run(['opencode-announce', 'Starting isolated desktop tests',
-                            'Starting a hidden private compositor. Tests run on its headless display.'],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=10, check=True)
         for name, key in (('session', 'DBUS_SESSION_BUS_ADDRESS'), ('accessibility', 'AT_SPI_BUS_ADDRESS')):
             config = self.root/f'{name}.xml'
             config.write_text(bus_config(self.env[key]))
@@ -182,7 +216,7 @@ class IsolatedSession:
         self.launch([registry])
         config = self.root/'hyprland.lua'
         config.write_text('hl.monitor({output="",mode="1280x720@60",position="auto",scale=1})\n'
-                          'hl.config({animations={enabled=false},misc={disable_hyprland_logo=true,disable_splash_rendering=true}})\n')
+                          'hl.config({animations={enabled=false},misc={disable_hyprland_logo=true,disable_splash_rendering=true,disable_watchdog_warning=true}})\n')
         # Host exec rules apply before mapping and follow only this launch.
         # The wrapper retains the host exec token while replacing its environment.
         launch_file = self.root/'launch.json'
@@ -260,6 +294,8 @@ class IsolatedSession:
         if self.root:
             shutil.rmtree(self.root)
             self.root = None
+        if self.evidence:
+            shutil.rmtree(self.evidence / 'home', ignore_errors=True)
 
     def __exit__(self, *_):
         self.close()

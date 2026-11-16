@@ -44,9 +44,6 @@ def main() -> None:
     parser.add_argument("-n", type=int, default=3)
     parser.add_argument("variants", nargs="*", default=list(VARIANTS))
     args = parser.parse_args()
-    subprocess.run(["opencode-announce", "Testing desktop-mcp reliability",
-                    f"{args.n} isolated runs each of {', '.join(args.variants)} on a hidden private compositor."],
-                   stdin=subprocess.DEVNULL, check=False)
     print(f"{'variant':10} {'pass':>5} {'run s':>6} {'wall s':>7} {'actions':>7} {'jev':>4}  outcomes")
     for name in args.variants:
         runs = [run_once(VARIANTS[name]) for _ in range(args.n)]

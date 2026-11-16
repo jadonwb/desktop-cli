@@ -105,7 +105,11 @@ then `resume` or `cancel`. Focus leaving the target window pauses the run.
 
 `desktop-mcp --isolated` runs the server on a private headless Hyprland with its
 own D-Bus and accessibility buses. Tests there never touch your windows or
-input. Missions in isolation need `Launch:`. If the private session cannot
+input. Missions in isolation need `Launch:`. Before launch, each word of the
+`Launch:` argv that names a folder in `~/.config`, `~/.local/share` or
+`~/.local/state` is copied
+into the private session fresh for that run, so `["wezterm", "start", "--",
+"nvim"]` sees your wezterm and nvim setup; changes stay in the copy. If the private session cannot
 start or its boundary cannot be verified, the call fails with
 `isolation_unavailable` or `isolation_lost`; it never falls back to your desktop.
 

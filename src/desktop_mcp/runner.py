@@ -26,7 +26,7 @@ from .context import pane_context
 from .decide import SCROLL_STREAK, VISUAL_STREAK, Decision, Option, decide, request
 from .errors import ToolError
 from .evidence import Bundle, Recording
-from .isolation import check_boundary
+from .isolation import check_boundary, copy_config
 from .mission import Milestone, Mission, parse
 from .packets import control_signature, packet, visible_tree
 
@@ -237,6 +237,8 @@ class Run:
             return
         matches = [w for w in hyprland.clients() if hyprland.matches(w, self.mission.app)]
         if not matches and self.mission.launch:
+            for item in copy_config(self.mission.launch):
+                self.bundle.event("config_copied", **item)
             self.process = subprocess.Popen(self.mission.launch, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                             stderr=subprocess.DEVNULL, start_new_session=True)
             self.bundle.event("launch", argv=self.mission.launch, pid=self.process.pid)

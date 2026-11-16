@@ -6,7 +6,9 @@
 - Jev chooses among options code builds; it never produces text, keys or
   commands. Exact inputs come from the mission (`Values:`, quoted literals,
   `Press:`).
-- Decision thresholds live only in `src/desktop_mcp/decide.py`.
+- Decision thresholds live only in `src/desktop_mcp/decide.py`. Record every
+  tuning value or design decision change, with its evidence, in
+  `docs/decisions.md`.
 - Never run commands through a shell. `Launch:` and `launch` take an argv list;
   a terminal running a program is a valid app under test.
 - Errors are `{"ok": false, "reason": "...", "message": "..."}`.

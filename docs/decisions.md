@@ -1,0 +1,122 @@
+# Decisions and tuning values
+
+Every hand-picked number and design choice, with where it came from. Status:
+
+- **default**: a reasonable starting value, not yet measured on real apps.
+- **measured**: chosen from eval or replay data, cited.
+- **limit**: a safety bound, not a quality setting.
+
+Change a value only with evidence from `scripts/replay.py` and
+`scripts/eval.py`, and record the change and its numbers here.
+
+## Jev thresholds (`src/desktop_mcp/decide.py`)
+
+| Name | Value | Status | Meaning |
+| --- | --- | --- | --- |
+| `DONE_AT` | 0.7 | default (TypeSafe's suggested Noul threshold) | `done` probability that completes a milestone |
+| `ACT_AT` | 0.7 | default (TypeSafe's suggested Noul threshold) | an option's probability of carrying out the milestone, required to act |
+| `VISIBLE_AT` | 0.7 | default | target presence required before image-grounded input |
+| `ANCHOR_AT` | 0.5 | default | top drag-anchor probability required to release there |
+
+Calibrating these needs replayed decisions with known right/wrong labels from
+varied apps (the acceptance scenarios in `spec.md`). Fitting them to the
+synthetic fixtures alone would overfit.
+
+## Loop limits
+
+| Name | Value | Status | Meaning |
+| --- | --- | --- | --- |
+| `STEPS_PER_MILESTONE` | 20 | limit | decisions per milestone before `stalled` |
+| `VISUAL_STREAK` | 2 | default | same image-grounded option in a row before `stalled` |
+| `SCROLL_STREAK` | 6 | default | same image-grounded scroll in a row before `stalled` |
+| `max_actions` | 80 | limit | input actions per run (caller can set 1–500) |
+| `timeout_ms` | 120000 | limit | run time (caller can set 1000–600000) |
+| recent actions | last 3 | default | actions Jev sees in `recent_actions` |
+
+## Timing (`src/desktop_mcp/runner.py`)
+
+| Name | Value | Status | Meaning |
+| --- | --- | --- | --- |
+| `SETTLE_S` | 0.8 s | default | longest wait for the UI to change after an action |
+| `STABLE_S` | 0.12 s | default | how long a changed UI must hold still to count as settled |
+| poll interval | 0.04 s / 0.25 s | default | accessible / image-grounded settle polling |
+| launch wait | 10 s | limit | time for a launched app to open its window |
+| double-click gap | 0.08 s | default | between the two clicks |
+| drag duration | 0.25 s | default | pointer travel time |
+
+## Observation size
+
+| Name | Value | Status | Meaning |
+| --- | --- | --- | --- |
+| tree walk | 300 nodes, depth 14 | limit | accessibility nodes read per observation |
+| packet | 100 nodes, 24 labels | limit | nodes kept for Jev; all controls are always kept |
+| options | 250 | limit | more pauses with `context_budget` |
+| auto images | tree under 4 nodes | default | when `images=auto` adds a screenshot without other triggers |
+
+## Input and recording
+
+| Name | Value | Status | Meaning |
+| --- | --- | --- | --- |
+| scroll amount | 3 steps | default | per scroll action |
+| frame sheets | last 8 actions, 7 frames at 10 fps, −0.1 s to +0.5 s | default | per-action frames from a `Record:` video |
+| recorder start | stream over 1000 bytes within 10 s | limit | readiness before input is delivered |
+
+## Open issues
+
+- **Scroll milestone borderline.** After one scroll on the no-accessibility
+  fixture, `done` lands near 0.68 and the scroll option near 0.32 in about 1 of
+  5 runs, which pauses as uncertain. A truth-table row "done ≥ 0.5 and every
+  option ≤ 0.3 counts as done" changed 0 of 155 recorded decisions (the paused
+  case scored 0.32), so it was not added. Lowering a cut to catch this one case
+  would be fitting to a fixture; revisit with real-app data.
+
+## Design decisions
+
+Newest first. Each records what was decided, why, and the evidence.
+
+- **2026-11-15: Config copies for launched apps.** In isolation, folders in the
+  host's `~/.config`, `~/.local/share` and `~/.local/state` named by a word of
+  the `Launch:` argv are reflink-copied into the private session before launch,
+  fresh each run. State is included because lazy.nvim errored without it.
+  Private config/data live on the home filesystem so the copy is a reflink
+  (1.7 GB of nvim data copied in 1.9 s on btrfs). Top-level symlinks are
+  followed so copies never write back into a repository.
+- **2026-11-15: No Hyprland warning banner in isolation.** The private
+  compositor sets `misc:disable_watchdog_warning`; the banner covered the
+  top-right of every captured frame.
+- **2026-11-15: No announcements.** Tests run headless in isolation, so they
+  no longer announce themselves.
+- **2026-11-15: One Noul per option.** Following TypeSafe's guidance
+  ("judgments from Jev, decisions in code"), the "which option is next" Choice
+  became a yes/no question per option, and `decide()` picks the best at
+  `ACT_AT`, accessible controls first. This removes Choice order bias and the
+  weak "none" option. Replay: 105/117 decisions matched passing runs, and the
+  differences were skipped wasted clicks or resolved pauses. Eval: 12/12.
+- **2026-11-15: Jev sees one line per control.** `decide.screen` replaces JSON
+  nodes with ids and bounds, per TypeSafe's "send only what the question
+  needs".
+- **2026-11-15: `changed` covers the whole visible tree.** Comparing only
+  controls reported a new page heading as no change, which dropped `done` from
+  0.83 to 0.33 on the same screen.
+- **2026-11-15: Terminals allowed in `Launch:`.** Launch still runs an argv
+  without a shell; a terminal running a program is a valid app under test.
+- **2026-11-15: Scroll grounding uses its own box.** A shared target box put
+  13/18 replayed scroll points on a neighbouring control; a dedicated
+  scrollable-area box put 18/18 inside it.
+- **2026-11-15: `done` sees the expected result and the starting frame.** Jev
+  gets the milestone's Expect/Assert text to know when to stop acting (not to
+  judge correctness), and the milestone's first frame for relative outcomes
+  ("later rows are visible"). Replay: "Visual pad" done rose from 0.55 to 0.80;
+  scrolled view 0.11 to 0.74–0.92.
+- **2026-11-15: Drag releases use a box plus an anchor choice.** Boxing the
+  release point alone landed at 97% instead of the track's end.
+- **2026-11-15: Removed** the live input monitor, automatic restoration,
+  `Capture:` and recording clock alignment, and replay of earlier runs.
+  Isolation replaces input monitoring; undo steps are written as milestones;
+  every action and Expect gets a frame.
+- **2026-11-15: Frame-level transitions (experiment, not built yet).** On a
+  60 fps recording, per-frame Jev Nouls about visible content flipped exactly
+  at the frame where motion began; consecutive-frame "did it move" Nouls missed
+  slow easing. Pixel differences measured the transition (about 270 ms) and two
+  stalled frames. Plan: code measures motion, Jev answers per-frame visibility
+  questions.

@@ -1,7 +1,8 @@
 # What desktop-mcp is for
 
 This is the product definition. Design changes are judged against it and its
-acceptance scenarios, not against the code as it happens to be.
+acceptance scenarios, not against the code as it happens to be. Tuning values
+and past decisions are recorded in [decisions.md](decisions.md).
 
 ## Purpose
 

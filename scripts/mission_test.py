@@ -88,16 +88,13 @@ Launch: {json.dumps(launch)}
    Expect: The Export archive dialog is open.
 '''
     (output / "mission.md").write_text(mission)
-    subprocess.run(["opencode-announce", "Testing Markdown desktop missions",
-                    "A synthetic reader will open, navigate settings, toggle and record scrolling, then close."],
-                   check=True, stdin=subprocess.DEVNULL)
     session_keys = {'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS',
                     'HYPRLAND_INSTANCE_SIGNATURE', 'WAYLAND_DISPLAY', 'XDG_CONFIG_HOME',
                     'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'DESKTOP_MCP_ISOLATED',
                     'QT_LINUX_ACCESSIBILITY_ALWAYS_ON', 'NO_AT_BRIDGE', 'GTK_A11Y',
                     'GTK_USE_PORTAL', 'GIO_USE_VFS', 'GSETTINGS_BACKEND', 'DESKTOP_MCP_WF_RECORDER_BINARY',
                     'DESKTOP_MCP_ISOLATION_HOST'}
-    env = {k: v for k, v in os.environ.items() if k.startswith("TYPESAFE_") or k in session_keys}
+    env = {k: v for k, v in os.environ.items() if k.startswith(("TYPESAFE_", "DESKTOP_MCP_")) or k in session_keys}
     params = StdioServerParameters(command="uv", args=["run", "--extra", "dev", "desktop-mcp"],
                                   cwd=str(ROOT), env=env)
     async with stdio_client(params) as (read, write):

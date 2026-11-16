@@ -28,7 +28,7 @@ TOOL_DESCRIPTION = (
 )
 
 SERVER_INSTRUCTIONS = '''
-Write one mission per task. Announce visible test changes first and use synthetic data.
+Write one mission per task and use synthetic data.
 
 Reading a result: `status` says whether execution finished (completed, paused,
 failed, cancelled). `verification.status` says whether the test passed:
