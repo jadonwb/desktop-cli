@@ -16,9 +16,11 @@ DONE_AT = 0.7      # `done` probability that completes a milestone
 ACT_AT = 0.7       # an option's probability of carrying out the milestone, required to act
 VISIBLE_AT = 0.7   # target presence required for image-grounded input
 ANCHOR_AT = 0.5    # top drag-anchor probability required to release there
-# Screenshots include the cursor, so pixels never repeat exactly; the runner
-# caps how often the same image-grounded option may be chosen in a row instead.
-VISUAL_STREAK, SCROLL_STREAK = 2, 6
+# The runner stalls when the same option at the same place is chosen more than
+# this many times in a row. Repeats are allowed (a calculator's 4-1-4, a double
+# press); the step limit bounds alternating loops.
+REPEAT_STREAK, SCROLL_STREAK = 2, 6
+SPOT = 0.03        # targets whose centers round to the same 3% grid cell count as the same place
 ANCHORS = ("center", "left", "right", "top", "bottom")
 
 

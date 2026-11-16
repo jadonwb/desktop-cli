@@ -178,12 +178,12 @@ def test_no_fitting_option_pauses(app, monkeypatch):
     assert result["actions"] == 0
 
 
-def test_repeated_action_on_unchanged_ui_stalls(app, monkeypatch):
+def test_the_same_action_repeated_in_a_row_stalls(app, monkeypatch):
     app.act = lambda payload: {"ok": True}  # clicks do nothing
     monkeypatch.setattr(runner.jev, "decide", Jev(app, ["Preferences"]))
     result = start("App: fixture\n1. Open Preferences.\n   Expect: Open.\n")
     assert result["status"] == "paused" and result["failure"]["reason"] == "stalled"
-    assert result["actions"] == 1
+    assert result["actions"] == runner.REPEAT_STREAK
 
 
 def test_repeated_visual_clicks_stall_even_when_pixels_differ(app, monkeypatch, tmp_path):
@@ -207,7 +207,26 @@ def test_repeated_visual_clicks_stall_even_when_pixels_differ(app, monkeypatch, 
     result = asyncio.run(runner.dispatch({"op": "run", "images": "auto",
                                           "mission": "App: fixture\n1. Click Open.\n   Expect: Open.\n"}))
     assert result["status"] == "paused" and result["failure"]["reason"] == "stalled"
-    assert result["actions"] == runner.VISUAL_STREAK
+    assert result["actions"] == runner.REPEAT_STREAK
+
+
+def test_repeated_visual_clicks_on_different_targets_continue(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(runner.Run, "observe", lambda self: {"tree": [], "tree_error": "no accessibility"})
+    monkeypatch.setattr(runner.hyprland, "match_window", lambda address: WINDOW)
+    keys = iter([.1, .3, .5, .7])
+
+    def jev(state, questions, images=None):
+        left = next(keys, None)
+        if left is None:
+            return {"answers": {"done": {"noul": .9}}}
+        return {"answers": {"done": {"noul": .1}, **pick(questions, "Click"), "target_visible": {"noul": .95},
+                            "target_box": {"box": {"left": left, "top": .5, "right": left + .05, "bottom": .55}}}}
+
+    monkeypatch.setattr(runner.jev, "decide", jev)
+    result = asyncio.run(runner.dispatch({"op": "run", "images": "auto",
+                                          "mission": "App: fixture\n1. Click 3, 8, 9 and 4.\n   Expect: 3894.\n"}))
+    assert result["status"] == "completed", result["failure"]
+    assert result["actions"] == 4
 
 
 def test_focus_loss_pauses_then_resume_and_cancel(app, monkeypatch):

@@ -23,7 +23,7 @@ from . import ops, visual
 from .assertions import describe, evaluate
 from .backends import atspi, hyprland, jev, wayland_input
 from .context import pane_context
-from .decide import SCROLL_STREAK, VISUAL_STREAK, Decision, Option, decide, request
+from .decide import REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide, request
 from .errors import ToolError
 from .evidence import Bundle, Recording
 from .isolation import check_boundary
@@ -68,11 +68,6 @@ class Lease:
 def fingerprint(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
-
-def image_fingerprint(path: str) -> str:
-    from PIL import Image
-    with Image.open(path) as frame:
-        return hashlib.sha256(frame.convert("RGB").tobytes()).hexdigest()
 
 
 def is_checked(node: dict[str, Any]) -> bool:
@@ -292,7 +287,6 @@ class Run:
                 option = Option(f"text|{item['text']}", f"Type {item['text']!r}", {"action": "text", "text": item["text"]})
             self.deliver(option, Decision("act", option), self.observe(), history, result)
             result["inputs_done"] += 1
-        tried: set[tuple[str, str]] = set()
         last, streak = None, 0
         start_image = None
         blocked: set[str] = set()
@@ -329,13 +323,17 @@ class Run:
                 raise ToolError(decision.reason, "Jev found no clear next action for this milestone",
                                 {"choice": decision.option.label if decision.option else None,
                                  "probability": decision.chosen})
-            seen = (fingerprint(state) + (image_fingerprint(image) if image else ""), decision.option.key)
-            streak = streak + 1 if decision.option.key == last else 1
-            last = decision.option.key
-            limit = SCROLL_STREAK if decision.option.payload["action"] == "scroll" else VISUAL_STREAK
-            if seen in tried or (decision.option.visual and streak > limit):
+            # A repeat is the same option at the same place: three keypad
+            # clicks on different keys are not a stall.
+            spot = decision.option.key
+            if decision.target:
+                spot += f"@{round((decision.target['left'] + decision.target['right']) / 2 / SPOT)}" \
+                        f",{round((decision.target['top'] + decision.target['bottom']) / 2 / SPOT)}"
+            streak = streak + 1 if spot == last else 1
+            last = spot
+            limit = SCROLL_STREAK if decision.option.payload["action"] == "scroll" else REPEAT_STREAK
+            if streak > limit:
                 raise ToolError("stalled", "the same action keeps being chosen without finishing the milestone")
-            tried.add(seen)
             try:
                 self.deliver(decision.option, decision, state, history, result)
             except ToolError as exc:

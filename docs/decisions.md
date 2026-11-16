@@ -27,8 +27,9 @@ synthetic fixtures alone would overfit.
 | Name | Value | Status | Meaning |
 | --- | --- | --- | --- |
 | `STEPS_PER_MILESTONE` | 20 | limit | decisions per milestone before `stalled` |
-| `VISUAL_STREAK` | 2 | default | same image-grounded option in a row before `stalled` |
-| `SCROLL_STREAK` | 6 | default | same image-grounded scroll in a row before `stalled` |
+| `REPEAT_STREAK` | 2 | default | same option at the same place chosen more times in a row than this stalls |
+| `SCROLL_STREAK` | 6 | default | the same for scrolls, which legitimately repeat |
+| `SPOT` | 0.03 | default | targets whose centers fall in the same 3%-of-window cell count as the same place for the streaks |
 | `max_actions` | 80 | limit | input actions per run (caller can set 1–500) |
 | `timeout_ms` | 120000 | limit | run time (caller can set 1000–600000) |
 | recent actions | last 3 | default | actions Jev sees in `recent_actions` |
@@ -73,6 +74,13 @@ synthetic fixtures alone would overfit.
 ## Design decisions
 
 Newest first. Each records what was decided, why, and the evidence.
+
+- **2026-11-15: Stalls count repeats in a row, at the same place.** "Same
+  option on an unchanged screen" stalled omacalc's 4-1-4: its display is not in
+  the accessibility tree, so the tree looked unchanged. Repeats are legitimate
+  (calculator keys, double presses); now only the same option at the same
+  target more than `REPEAT_STREAK` times in a row stalls, and the 20-step limit
+  bounds alternating loops.
 
 - **2026-11-15: `Type:` sends exact text.** Keyboard-driven apps need typed
   strings, not one key per line. `Press:` and `Type:` run in the order written,

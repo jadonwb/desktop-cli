@@ -109,6 +109,21 @@ Launch: {json.dumps(launch)}
    Press: Return
    Expect: beta-notes.md is open in the editor and the picker is closed.
 '''
+    if '--omacalc' in sys.argv:
+        # A real app with no accessibility tree and no event log: the harness
+        # checks completion; the frames are the evidence.
+        mission = '''App: omacalc
+Purpose: Compute 389 × 414 on the omacalc keypad
+Launch: ["omacalc"]
+1. Click the 3, 8 and 9 keys on the keypad, in that order.
+   Expect: The display shows 389.
+2. Click the multiply key.
+   Expect: The display shows 389 followed by a multiplication sign.
+3. Click the 4, 1 and 4 keys, in that order.
+   Expect: The display shows 389 × 414.
+4. Click the equals key.
+   Expect: The display shows the result of the calculation.
+'''
     (output / "mission.md").write_text(mission)
     session_keys = {'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS',
                     'HYPRLAND_INSTANCE_SIGNATURE', 'WAYLAND_DISPLAY', 'XDG_CONFIG_HOME',
@@ -162,6 +177,9 @@ Launch: {json.dumps(launch)}
             for check in data['verification']['agent_checks']:
                 assert check['status'] == 'pending'
                 assert Path(check['evidence']['screenshot']).is_file()
+            if '--omacalc' in sys.argv:
+                print('PASS: omacalc mission completed; inspect the frames for the result')
+                return
             if not {'--visual', '--no-accessibility', '--nvim'} & set(sys.argv):
                 assert len(data['verification']['measurements']) == 8
                 assert all(check['status'] == 'passed' for check in data['verification']['measurements'])
