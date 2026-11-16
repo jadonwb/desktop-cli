@@ -23,8 +23,6 @@ from .errors import ToolError
 
 
 def state_dir() -> Path:
-    if os.environ.get("DESKTOP_MCP_STATE_DIR"):
-        return Path(os.environ["DESKTOP_MCP_STATE_DIR"])
     return Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "desktop-mcp"
 
 

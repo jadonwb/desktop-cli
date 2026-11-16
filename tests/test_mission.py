@@ -12,6 +12,7 @@ Values: {"Workspace": "atlas"}
 1. Open preferences and enter "north".
    Press: ctrl+comma
    Press: Tab
+   Type: ":Files"
    Expect: Workspace shows north.
 2. Disable Smooth scrolling.
    Assert: {"target":{"role":"check box","name":"Smooth scrolling"},"property":"checked","equals":false}
@@ -31,7 +32,7 @@ def test_parse_markdown():
     assert result.purpose == "Test scrolling"
     assert result.values == {"Workspace": "atlas", "north": "north"}
     first, second = result.milestones
-    assert first.keys == ["ctrl+comma", "Tab"]
+    assert first.inputs == [{"key": "ctrl+comma"}, {"key": "Tab"}, {"text": ":Files"}]
     assert first.expectations == ["Workspace shows north."]
     assert second.assertions[0]["property"] == "checked"
     assert second.record == "disabled"
@@ -45,6 +46,7 @@ def test_parse_markdown():
     'App: fixture\nValues: {"bad": {}}\n1. Go\nExpect: done',
     'App: fixture\n1. Go\nExpect: done\nRecord: a\nRecord: b',
     'App: fixture\n1. Go\nExpect: done\nPress: rm -rf',
+    'App: fixture\n1. Go\nExpect: done\nType: unquoted text',
     'App: fixture\n1. Go\nAssert: {"target":{"role":"button"},"property":"checked","min":1}',
 ])
 def test_parser_rejects_invalid_or_unsafe_missions(text):

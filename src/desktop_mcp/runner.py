@@ -1,6 +1,6 @@
 """Mission execution: code observes and acts, Jev chooses among offered options.
 
-Per milestone: press any `Press:` keys, then loop
+Per milestone: deliver any `Press:`/`Type:` input, then loop
 observe → assertions pass? → decide → act → settle, with stall detection.
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ from .context import pane_context
 from .decide import SCROLL_STREAK, VISUAL_STREAK, Decision, Option, decide, request
 from .errors import ToolError
 from .evidence import Bundle, Recording
-from .isolation import check_boundary, copy_config
+from .isolation import check_boundary
 from .mission import Milestone, Mission, parse
 from .packets import control_signature, packet, visible_tree
 
@@ -121,6 +121,8 @@ def action_summary(option: Option, point: tuple[int, int] | None = None) -> str:
     payload, node = option.payload, option.node
     if payload["action"] == "key":
         return f"pressed {payload['key']}"
+    if payload["action"] == "text":
+        return f"typed {payload['text']!r}"
     if node:
         subject = f"“{node.get('name') or 'unnamed'}” ({node.get('role')})"
         verb = {"click": "toggled" if option.key.startswith("toggle") else "activated",
@@ -237,8 +239,6 @@ class Run:
             return
         matches = [w for w in hyprland.clients() if hyprland.matches(w, self.mission.app)]
         if not matches and self.mission.launch:
-            for item in copy_config(self.mission.launch):
-                self.bundle.event("config_copied", **item)
             self.process = subprocess.Popen(self.mission.launch, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                             stderr=subprocess.DEVNULL, start_new_session=True)
             self.bundle.event("launch", argv=self.mission.launch, pid=self.process.pid)
@@ -274,7 +274,7 @@ class Run:
         with self.lock:
             if len(self.results) <= self.index:
                 self.results.append({"index": self.index + 1, "instruction": milestone.instruction,
-                                     "status": "running", "actions": [], "checks": [], "keys_pressed": 0})
+                                     "status": "running", "actions": [], "checks": [], "inputs_done": 0})
             result = self.results[self.index]
             result["status"] = "running"
             return result
@@ -285,10 +285,13 @@ class Run:
         if milestone.record and self.recorder is None:
             shot = ops.screenshot({"window": self.window["address"]})
             self.recorder = Recording(self.bundle, milestone.record, shot["region"], self.cancel)
-        for key in milestone.keys[result["keys_pressed"]:]:
-            option = Option(f"key|{key}", f"Press {key}", {"action": "key", "key": key})
+        for item in milestone.inputs[result["inputs_done"]:]:
+            if "key" in item:
+                option = Option(f"key|{item['key']}", f"Press {item['key']}", {"action": "key", "key": item["key"]})
+            else:
+                option = Option(f"text|{item['text']}", f"Type {item['text']!r}", {"action": "text", "text": item["text"]})
             self.deliver(option, Decision("act", option), self.observe(), history, result)
-            result["keys_pressed"] += 1
+            result["inputs_done"] += 1
         tried: set[tuple[str, str]] = set()
         last, streak = None, 0
         start_image = None
@@ -371,6 +374,8 @@ class Run:
         started = self.bundle.ms()
         if payload["action"] == "key":
             delivered = ops.input.key(payload["key"])
+        elif payload["action"] == "text":
+            delivered = ops.input.text(payload["text"])
         elif option.node:
             delivered = self.deliver_semantic(option, dict(payload))
         else:
@@ -380,7 +385,9 @@ class Run:
         self.actions += 1
         after = self.settle(before, visual=not option.node)
         # Any visible change counts, labels and text included, not only controls.
-        changed = fingerprint(after["tree"]) != fingerprint(before["tree"])
+        # Without an accessibility tree there is nothing to compare.
+        changed = (None if before.get("tree_error") or after.get("tree_error")
+                   else fingerprint(after["tree"]) != fingerprint(before["tree"]))
         frame = self.bundle.frame(self.capture(), f"m{self.index + 1} {action_summary(option, point)}"[:60])
         record = {"summary": action_summary(option, point), "payload": payload, "t_ms": started,
                   "changed": changed if not option.visual else None, "frame": frame["number"]}

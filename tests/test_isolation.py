@@ -87,26 +87,3 @@ def test_runtime_boundary_rechecks_outputs_and_host_surface(monkeypatch, headles
             check_boundary()
         assert error.value.reason == 'isolation_lost'
 
-
-def test_copy_config_copies_only_launched_apps_and_replaces_old_copies(monkeypatch, tmp_path):
-    from desktop_mcp.isolation import copy_config
-    host, private = tmp_path/'host', tmp_path/'private'
-    (host/'config/nvim').mkdir(parents=True)
-    (host/'config/nvim/init.lua').write_text('real')
-    (host/'data/nvim').mkdir(parents=True)
-    (host/'state/nvim').mkdir(parents=True)
-    (host/'config/BraveSoftware').mkdir(parents=True)
-    for kind in ('CONFIG', 'DATA', 'STATE'):
-        (private/kind.lower()).mkdir(parents=True)
-        monkeypatch.setenv(f'DESKTOP_MCP_HOST_{kind}_HOME', str(host/kind.lower()))
-        monkeypatch.setenv(f'XDG_{kind}_HOME', str(private/kind.lower()))
-    monkeypatch.setenv('DESKTOP_MCP_ISOLATED', '1')
-    (private/'config/nvim').mkdir()
-    (private/'config/nvim/stale.lua').write_text('from an earlier run')
-    copied = copy_config(['wezterm', 'start', '--', 'nvim', '--clean'])
-    assert sorted(item['copy'] for item in copied) == [str(private/f'{kind}/nvim') for kind in ('config', 'data', 'state')]
-    assert (private/'config/nvim/init.lua').read_text() == 'real'
-    assert not (private/'config/nvim/stale.lua').exists()
-    assert not (private/'config/BraveSoftware').exists()
-    monkeypatch.setenv('DESKTOP_MCP_ISOLATED', '0')
-    assert copy_config(['nvim']) == []

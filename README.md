@@ -66,6 +66,7 @@ uv run python scripts/eval.py -n 3              # fixture missions in isolated s
 uv run python scripts/replay.py RUN_DIR         # re-ask a run's saved decisions
 ```
 
-`eval.py` reports pass rate, wall time, actions and Jev calls per fixture
-variant; each pass is confirmed by the fixture's own event log. Use `replay.py`
+`eval.py` reports pass rate, run time, actions and Jev calls per fixture
+variant (accessible app, custom canvas, no accessibility, absent target, and
+Neovim in foot with `scripts/fixtures/nvim/init.lua`); each pass is confirmed by the fixture's own event log. Use `replay.py`
 to try a question change against real captures before a live eval.

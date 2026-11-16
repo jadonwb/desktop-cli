@@ -31,7 +31,7 @@ class Option:
 
     @property
     def visual(self) -> bool:
-        return not self.node and self.payload.get("action") != "key"
+        return not self.node and self.payload.get("action") not in ("key", "text")
 
 
 @dataclass

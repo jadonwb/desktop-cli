@@ -87,6 +87,28 @@ Launch: {json.dumps(launch)}
 1. Click the Export archive button.
    Expect: The Export archive dialog is open.
 '''
+    if '--nvim' in sys.argv:
+        workspace = output / "workspace"
+        workspace.mkdir()
+        for name in ("alpha.txt", "beta-notes.md", "beta.lua", "gamma.py"):
+            (workspace / name).write_text(f"{name}\n")
+        launch = ["foot", "--app-id", "dev.desktop_mcp.Nvim", "--working-directory", str(workspace),
+                  "nvim", "-u", str(ROOT / "scripts/fixtures/nvim/init.lua"),
+                  "--cmd", f"let g:fixture_events = '{events}'"]
+        mission = f'''App: dev.desktop_mcp.Nvim
+Purpose: Open, filter and use a floating file picker in Neovim
+Launch: {json.dumps(launch)}
+1. Open the file picker.
+   Type: ":Files"
+   Press: Return
+   Expect: A floating window titled Files lists alpha.txt, beta-notes.md, beta.lua and gamma.py.
+2. Filter the picker to the beta files.
+   Type: "beta"
+   Expect: The picker lists only beta-notes.md and beta.lua.
+3. Open the first match.
+   Press: Return
+   Expect: beta-notes.md is open in the editor and the picker is closed.
+'''
     (output / "mission.md").write_text(mission)
     session_keys = {'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS',
                     'HYPRLAND_INSTANCE_SIGNATURE', 'WAYLAND_DISPLAY', 'XDG_CONFIG_HOME',
@@ -140,7 +162,7 @@ Launch: {json.dumps(launch)}
             for check in data['verification']['agent_checks']:
                 assert check['status'] == 'pending'
                 assert Path(check['evidence']['screenshot']).is_file()
-            if '--visual' not in sys.argv and '--no-accessibility' not in sys.argv:
+            if not {'--visual', '--no-accessibility', '--nvim'} & set(sys.argv):
                 assert len(data['verification']['measurements']) == 8
                 assert all(check['status'] == 'passed' for check in data['verification']['measurements'])
                 recordings = [r for step in saved['milestones'] for r in step.get('recordings', [])]
@@ -156,6 +178,13 @@ Launch: {json.dumps(launch)}
         assert any(e['kind']=='position' and e['value']==100 for e in log)
         assert [e['page'] for e in log if e['kind']=='page'] == ['editor', 'home']
         print('PASS: accessibility-free click, text, scroll, drag and navigation independently observed')
+        return
+    if '--nvim' in sys.argv:
+        kinds = [e['kind'] for e in log]
+        assert 'picker_opened' in kinds, kinds
+        assert [e for e in log if e['kind'] == 'filtered'][-1]['matches'] == ['beta-notes.md', 'beta.lua']
+        assert [e['file'] for e in log if e['kind'] == 'opened'] == ['beta-notes.md']
+        print('PASS: picker opened, filtered and used in Neovim, independently observed')
         return
     if '--visual' in sys.argv:
         assert any(e['kind']=='visual_mode' and e['enabled'] for e in log)

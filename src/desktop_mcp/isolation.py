@@ -88,52 +88,12 @@ def private_environment(root: Path, evidence: Path, host: dict[str, str]) -> dic
                GTK_USE_PORTAL='0', GIO_USE_VFS='local', GSETTINGS_BACKEND='memory',
                XDG_SESSION_TYPE='wayland', XDG_CURRENT_DESKTOP='Hyprland',
                AQ_DRM_DEVICES='/dev/null', DESKTOP_MCP_ISOLATED='1')
-    # Private config/data/cache live beside the evidence, on the home
-    # filesystem, so Config: copies can be reflinks (near-instant on btrfs).
-    home = Path(host.get('HOME', str(Path.home())))
-    for name, default in (('CONFIG', '.config'), ('DATA', '.local/share'), ('STATE', '.local/state'),
-                          ('CACHE', '.cache')):
-        path = evidence / 'home' / name.lower()
-        path.mkdir(mode=0o700, parents=True)
-        env[f'DESKTOP_MCP_HOST_{name}_HOME'] = host.get(f'XDG_{name}_HOME') or str(home / default)
+    for name in ('CONFIG', 'DATA', 'CACHE'):
+        path = root / name.lower()
+        path.mkdir(mode=0o700)
         env[f'XDG_{name}_HOME'] = str(path)
-    # Run evidence outlives the session; app state copies do not.
-    env['DESKTOP_MCP_STATE_DIR'] = str(evidence/'state'/'desktop-mcp')
+    env['XDG_STATE_HOME'] = str(evidence/'state')
     return env
-
-
-def copy_config(launch: list[str]) -> list[dict[str, str]]:
-    """Give the private session a fresh copy of the config of the launched apps.
-
-    Every word of the Launch argv that names a folder in the host's
-    $XDG_CONFIG_HOME, $XDG_DATA_HOME or $XDG_STATE_HOME is copied there,
-    replacing any earlier copy: ["wezterm", "start", "--", "nvim"] copies wezterm's and nvim's config
-    and nvim's plugins. A top-level symlink is followed so the copy never points
-    back at the original. Outside isolation this does nothing: apps already see
-    the real config.
-    """
-    if os.environ.get('DESKTOP_MCP_ISOLATED') != '1':
-        return []
-    names = dict.fromkeys(Path(word).name for word in launch if word and not word.startswith('-'))
-    copied = []
-    for name in names:
-        if name in ('.', '..'):
-            continue
-        for kind in ('CONFIG', 'DATA', 'STATE'):
-            source = Path(os.environ[f'DESKTOP_MCP_HOST_{kind}_HOME']) / name
-            target = Path(os.environ[f'XDG_{kind}_HOME']) / name
-            if not source.is_dir():
-                continue
-            if target.is_symlink() or target.is_file():
-                target.unlink()
-            elif target.exists():
-                shutil.rmtree(target)
-            result = subprocess.run(['cp', '-a', '--reflink=auto', str(source.resolve()), str(target)],
-                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
-            if result.returncode:
-                raise ToolError('config_copy_failed', f'could not copy {source}', {'detail': result.stderr[-400:]})
-            copied.append({'source': str(source), 'copy': str(target)})
-    return copied
 
 
 class IsolatedSession:
@@ -294,8 +254,6 @@ class IsolatedSession:
         if self.root:
             shutil.rmtree(self.root)
             self.root = None
-        if self.evidence:
-            shutil.rmtree(self.evidence / 'home', ignore_errors=True)
 
     def __exit__(self, *_):
         self.close()

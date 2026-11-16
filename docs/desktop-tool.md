@@ -37,6 +37,7 @@ Call `desktop({op: "run", mission})`.
 | `Expect:` | Outcome the agent judges from the returned frame. Repeatable. |
 | `Assert:` | JSON measurement code checks: `target` {role, name}, `property` (`present`, `checked`, `text`, `value`, `scroll_delta`), and `equals` or numeric `min`/`max`. Repeatable. |
 | `Press:` | One key in wtype syntax (`Escape`, `ctrl+comma`), pressed in order before Jev acts. Repeatable. |
+| `Type:` | A JSON string typed exactly (`":Files"`). `Press:` and `Type:` lines run in the order written, before Jev acts. Repeatable. |
 | `Record:` | Records the milestone as video, with frame sheets around each action. |
 | `Target:` | Describes a custom-drawn control for image grounding. |
 
@@ -46,7 +47,7 @@ steps as milestones.
 
 ## How a milestone runs
 
-1. Code presses the `Press:` keys.
+1. Code delivers the `Press:` and `Type:` input in order.
 2. Code observes the window's accessible controls. If every `Assert:` already
    passes, the milestone completes.
 3. Code builds options from the controls' roles (activate a button, toggle a
@@ -105,11 +106,9 @@ then `resume` or `cancel`. Focus leaving the target window pauses the run.
 
 `desktop-mcp --isolated` runs the server on a private headless Hyprland with its
 own D-Bus and accessibility buses. Tests there never touch your windows or
-input. Missions in isolation need `Launch:`. Before launch, each word of the
-`Launch:` argv that names a folder in `~/.config`, `~/.local/share` or
-`~/.local/state` is copied
-into the private session fresh for that run, so `["wezterm", "start", "--",
-"nvim"]` sees your wezterm and nvim setup; changes stay in the copy. If the private session cannot
+input. Missions in isolation need `Launch:`.
+The private session starts with empty config folders: a test brings the config
+its app needs, for example `nvim -u test/init.lua`. If the private session cannot
 start or its boundary cannot be verified, the call fails with
 `isolation_unavailable` or `isolation_lost`; it never falls back to your desktop.
 

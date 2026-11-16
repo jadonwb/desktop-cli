@@ -58,12 +58,16 @@ repeated to measure reliability, not to tune against.
    transition took, with frames for the agent to judge.
 3. **Inaccessible app.** Click, type an exact value, scroll and drag on a
    custom-drawn UI with accessibility disabled.
-4. **Terminal app.** Launch a terminal running nvim with a test config, send
-   keys and text, and return a screenshot of the opened float.
+4. **Terminal app.** Launch foot running nvim with the prepared config
+   `scripts/fixtures/nvim/init.lua`: open a floating file picker with a
+   command, filter it by typing, open the match, and return frames of each
+   state. `scripts/eval.py nvim`.
 5. **Absent target.** A step whose target doesn't exist pauses without
    delivering any input.
-6. **A real app.** One mission against an app in daily use (for example
-   Omarchy settings or a Qt app), checked by its visible state.
+6. **Real apps.** omacalc (click-heavy: compute 389 × 414 on its keypad) and
+   Aether (theme editing and the background image editor), checked by their
+   visible state. Neither exposes controls to accessibility, so both run on the
+   image-grounded path.
 
 ## Measures
 

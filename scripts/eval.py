@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VARIANTS = {"semantic": [], "visual": ["--visual"], "noa11y": ["--no-accessibility"],
-            "absent": ["--no-accessibility", "--absent"]}
+            "absent": ["--no-accessibility", "--absent"], "nvim": ["--nvim"]}
 
 
 def run_once(flags: list[str]) -> dict:

@@ -17,7 +17,8 @@ class Milestone:
     instruction: str
     expectations: list[str] = field(default_factory=list)
     assertions: list[dict[str, Any]] = field(default_factory=list)
-    keys: list[str] = field(default_factory=list)
+    # Exact input delivered by code, in order: {"key": "Escape"} or {"text": "beta"}.
+    inputs: list[dict[str, str]] = field(default_factory=list)
     record: str | None = None
     target: str | None = None
 
@@ -67,9 +68,17 @@ def parse(text: Any) -> Mission:
             except ValueError as exc:
                 raise _fail(f"line {number}: Assert requires valid JSON") from exc
         elif key == "press":
-            if not KEY.fullmatch(value) or len(step.keys) >= 16:
+            if not KEY.fullmatch(value) or len(step.inputs) >= 32:
                 raise _fail(f"line {number}: Press takes one key such as Escape or ctrl+comma")
-            step.keys.append(value)
+            step.inputs.append({"key": value})
+        elif key == "type":
+            try:
+                text = json.loads(value)
+            except ValueError:
+                text = None
+            if not isinstance(text, str) or not text or len(text) > 512 or len(step.inputs) >= 32:
+                raise _fail(f'line {number}: Type takes a JSON string such as "beta"')
+            step.inputs.append({"text": text})
         elif key == "record" and step.record is None:
             step.record = value
         elif key == "target" and step.target is None:

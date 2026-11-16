@@ -161,10 +161,12 @@ def test_press_keys_are_delivered_by_code_and_never_offered(app, monkeypatch):
     jev = Jev(app, [])
     jev.done = lambda: True
     monkeypatch.setattr(runner.jev, "decide", jev)
-    result = start("App: fixture\n1. Open preferences.\n   Press: ctrl+comma\n   Press: Tab\n   Expect: Open.\n")
+    typed = []
+    monkeypatch.setattr(runner.ops.input, "text", lambda text: typed.append(text) or {"ok": True})
+    result = start('App: fixture\n1. Open preferences.\n   Press: ctrl+comma\n   Type: ":Files"\n   Press: Tab\n   Expect: Open.\n')
     assert result["status"] == "completed"
-    assert app.keys == ["ctrl+comma", "Tab"]
-    assert [a["summary"] for a in result["milestones"][0]["actions"]] == ["pressed ctrl+comma", "pressed Tab"]
+    assert app.keys == ["ctrl+comma", "Tab"] and typed == [":Files"]
+    assert [a["summary"] for a in result["milestones"][0]["actions"]] == ["pressed ctrl+comma", "typed ':Files'", "pressed Tab"]
     for _, questions in jev.calls:
         assert not any("Press" in label for label in labels(questions).values())
 

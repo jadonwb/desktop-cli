@@ -74,13 +74,16 @@ synthetic fixtures alone would overfit.
 
 Newest first. Each records what was decided, why, and the evidence.
 
-- **2026-11-15: Config copies for launched apps.** In isolation, folders in the
-  host's `~/.config`, `~/.local/share` and `~/.local/state` named by a word of
-  the `Launch:` argv are reflink-copied into the private session before launch,
-  fresh each run. State is included because lazy.nvim errored without it.
-  Private config/data live on the home filesystem so the copy is a reflink
-  (1.7 GB of nvim data copied in 1.9 s on btrfs). Top-level symlinks are
-  followed so copies never write back into a repository.
+- **2026-11-15: `Type:` sends exact text.** Keyboard-driven apps need typed
+  strings, not one key per line. `Press:` and `Type:` run in the order written,
+  before Jev acts. Neovim eval: 3/3, 4 inputs and 3 Jev calls per run, 6.4 s.
+- **2026-11-15: `changed` is unknown without accessibility.** An app with no
+  tree (a terminal) reported every action as "no accessible change", which
+  reads as a failed action to both Jev and the agent.
+- **2026-11-15: Tests never use the user's personal config.** The private
+  session starts with empty config folders and a test brings a minimal
+  prepared config (`scripts/fixtures/nvim/init.lua`), so results don't depend
+  on, or write to, anyone's own setup.
 - **2026-11-15: No Hyprland warning banner in isolation.** The private
   compositor sets `misc:disable_watchdog_warning`; the banner covered the
   top-right of every captured frame.
