@@ -54,10 +54,13 @@ steps as milestones.
    accessibility is missing or sparse, a `Target:` is given, or no accessible
    option fits, it also offers image-grounded click, type and scroll; drag,
    double-click, right-click and hover are offered when the instruction asks.
-4. Jev answers one question batch: is the milestone done (judged against its
-   Expect/Assert text), which option is next, and, for image-grounded options,
-   where the target is. `src/desktop_mcp/decide.py` turns the answers into
-   act, done or pause, with every threshold in one place.
+4. Jev answers one batch of concrete yes/no questions: is the milestone done
+   (judged against its Expect/Assert text), and, separately for each option,
+   does doing it now carry out part of the milestone. For image-grounded
+   options it also locates the target. `src/desktop_mcp/decide.py` turns the
+   answers into act, done or pause: done at 0.7; otherwise the best option at
+   0.7 or above, accessible controls before image-grounded ones; otherwise
+   pause.
 5. Code acts, waits for the UI to settle and loops, up to 20 steps.
 
 Jev chooses among options; it never writes text, keys or commands. Repeating an

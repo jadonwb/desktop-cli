@@ -47,10 +47,20 @@ class Jev:
 
     def __call__(self, state, questions, images=None):
         self.calls.append((state, questions))
-        options = questions["next"]["criteria"]
-        choice = next((k for p in self.prefer for k, label in options.items() if p in label), decide.NONE)
+        options = labels(questions)
+        choice = next((k for p in self.prefer for k, label in options.items() if p in label), None)
         return {"answers": {"done": {"noul": .9 if self.done() else .1},
-                            "next": {"choice": choice, "probabilities": {choice: .9}}}}
+                            **{k: {"noul": .9 if k == choice else .1} for k in options}}}
+
+
+def labels(questions):
+    """The per-option questions, keyed by question ID, with each option's label."""
+    return {k: q["instructions"]["action"] for k, q in questions.items() if k.startswith("option_")}
+
+
+def pick(questions, prefix):
+    choice = next(k for k, label in labels(questions).items() if label.startswith(prefix))
+    return {k: {"noul": .9 if k == choice else .1} for k in labels(questions)}
 
 
 @pytest.fixture
@@ -89,8 +99,8 @@ def test_jev_navigates_and_assertion_completes(app, monkeypatch):
     assert result["verification"]["status"] == "passed"
     assert result["actions"] == 2 and result["decisions"] == 2
     assert app.smooth is False
-    # One question batch per step: done + next, nothing per option.
-    assert all(set(questions) == {"done", "next"} for _, questions in jev.calls)
+    # One batch per step: done plus one yes/no question per offered option.
+    assert all(set(questions) == {"done", *labels(questions)} for _, questions in jev.calls)
     summary = (Path(result["evidence"]) / "summary.md").read_text()
     assert "activated “Preferences” (button) → #1" in summary
     # The fake screen never changes, so both actions cite the one stored frame.
@@ -156,7 +166,7 @@ def test_press_keys_are_delivered_by_code_and_never_offered(app, monkeypatch):
     assert app.keys == ["ctrl+comma", "Tab"]
     assert [a["summary"] for a in result["milestones"][0]["actions"]] == ["pressed ctrl+comma", "pressed Tab"]
     for _, questions in jev.calls:
-        assert not any("Press" in label for label in questions["next"]["criteria"].values())
+        assert not any("Press" in label for label in labels(questions).values())
 
 
 def test_no_fitting_option_pauses(app, monkeypatch):
@@ -187,8 +197,7 @@ def test_repeated_visual_clicks_stall_even_when_pixels_differ(app, monkeypatch, 
     monkeypatch.setattr(runner.Run, "capture", capture)
 
     def jev(state, questions, images=None):
-        choice = next(k for k, label in questions["next"]["criteria"].items() if label.startswith("Click"))
-        return {"answers": {"done": {"noul": .1}, "next": {"choice": choice, "probabilities": {choice: .9}},
+        return {"answers": {"done": {"noul": .1}, **pick(questions, "Click"),
                             "target_visible": {"noul": .95},
                             "target_box": {"box": {"left": .5, "top": .5, "right": .6, "bottom": .6}}}}
 
@@ -229,11 +238,9 @@ def test_visual_click_uses_the_grounded_box(app, monkeypatch):
 
     def jev(state, questions, images=None):
         calls.append(questions)
-        options = questions["next"]["criteria"]
         if len(calls) > 1:
             return {"answers": {"done": {"noul": .9}}}
-        choice = next(k for k, label in options.items() if label.startswith("Click"))
-        return {"answers": {"done": {"noul": .1}, "next": {"choice": choice, "probabilities": {choice: .9}},
+        return {"answers": {"done": {"noul": .1}, **pick(questions, "Click"),
                             "target_visible": {"noul": .95},
                             "target_box": {"box": {"left": .5, "top": .5, "right": .6, "bottom": .6}}}}
 

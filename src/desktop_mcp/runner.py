@@ -377,7 +377,8 @@ class Run:
             delivered = self.deliver_visual(payload, point, decision, window)
         self.actions += 1
         after = self.settle(before, visual=not option.node)
-        changed = control_signature(after) != control_signature(before)
+        # Any visible change counts, labels and text included, not only controls.
+        changed = fingerprint(after["tree"]) != fingerprint(before["tree"])
         frame = self.bundle.frame(self.capture(), f"m{self.index + 1} {action_summary(option, point)}"[:60])
         record = {"summary": action_summary(option, point), "payload": payload, "t_ms": started,
                   "changed": changed if not option.visual else None, "frame": frame["number"]}

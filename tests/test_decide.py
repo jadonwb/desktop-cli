@@ -9,8 +9,9 @@ BOX = {"box": {"left": .1, "top": .1, "right": .2, "bottom": .2}}
 
 
 def choose(option, offered, p=.9, **extra):
-    name = next(k for k, o in d.option_ids(offered).items() if o is option)
-    return {"done": {"noul": .1}, "next": {"choice": name, "probabilities": {name: p}}, **extra}
+    """Answers where `option` scores p and every other option scores 0.1."""
+    return {"done": {"noul": .1}, **{k: {"noul": p if o is option else .1}
+                                     for k, o in d.option_ids(offered).items()}, **extra}
 
 
 def test_done_wins():
@@ -22,15 +23,30 @@ def test_confident_choice_acts():
     assert decision.kind == "act" and decision.option is SEMANTIC
 
 
-def test_none_and_low_probability_pause():
-    none = {"done": {"noul": .1}, "next": {"choice": d.NONE, "probabilities": {d.NONE: .9}}}
-    assert d.decide(none, [SEMANTIC]).reason == "uncertain"
-    assert d.decide(choose(SEMANTIC, [SEMANTIC], p=.3), [SEMANTIC]).kind == "pause"
+def test_unsettled_options_pause():
+    # Between the thresholds nothing clearly carries out the milestone.
+    assert d.decide(choose(SEMANTIC, [SEMANTIC], p=.6), [SEMANTIC]).reason == "uncertain"
+    assert d.decide(choose(SEMANTIC, [SEMANTIC], p=.2), [SEMANTIC]).kind == "pause"
 
 
 def test_malformed_answers_pause():
     assert d.decide({}, [SEMANTIC]).kind == "pause"
-    assert d.decide({"done": {"noul": "yes"}, "next": {"choice": "nope"}}, [SEMANTIC]).kind == "pause"
+    assert d.decide({"done": {"noul": "yes"}, "option_0": {"noul": 7}}, [SEMANTIC]).kind == "pause"
+
+
+def test_accessible_control_beats_a_higher_visual_option():
+    offered = [VISUAL, SEMANTIC]
+    answers = {"done": {"noul": .1}, "option_0": {"noul": .95}, "option_1": {"noul": .8},
+               "target_visible": {"noul": .9}, "target_box": BOX}
+    assert d.decide(answers, offered).option is SEMANTIC
+
+
+def test_best_option_wins_and_order_does_not_matter():
+    other = Option("click|1", "Activate “Cancel” (button)", {"action": "click"}, {"id": "1"})
+    for offered in ([SEMANTIC, other], [other, SEMANTIC]):
+        answers = {"done": {"noul": .1}, **{k: {"noul": .9 if o is SEMANTIC else .75}
+                                            for k, o in d.option_ids(offered).items()}}
+        assert d.decide(answers, offered).option is SEMANTIC
 
 
 def test_visual_action_needs_a_visible_target_box():
@@ -81,9 +97,16 @@ def test_start_frame_is_added_once_the_view_has_changed():
 
 def test_request_asks_visual_questions_only_with_an_image():
     _, questions, images = d.request("Save.", None, {}, [SEMANTIC, VISUAL], [], {}, None)
-    assert set(questions) == {"done", "next"} and images == {}
+    assert set(questions) == {"done", "option_0", "option_1"} and images == {}
+    assert questions["option_0"]["instructions"]["action"] == SEMANTIC.label
     state, questions, images = d.request("Save.", "the disk icon", {}, [SEMANTIC, VISUAL], [], {}, "/x.png")
     assert {"target_visible", "target_box"} <= set(questions)
     assert "destination_box" not in questions
     assert state["current_frame"] in images
-    assert d.NONE in questions["next"]["criteria"]
+
+
+def test_screen_lists_controls_without_ids_or_geometry():
+    observation = {"tree": [{"id": "0/1", "role": "check box", "name": "Smooth scrolling", "checked": False,
+                             "context": "Preferences / Scrolling", "bounds": [1, 2, 3, 4]}]}
+    assert d.screen(observation) == ["check box “Smooth scrolling” in Preferences / Scrolling (off)"]
+    assert d.screen({"tree_error": "no frame"}).startswith("Accessibility unavailable")
