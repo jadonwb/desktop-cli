@@ -54,7 +54,10 @@ def option_ids(offered: list[Option]) -> dict[str, Option]:
 
 
 def screen(observation: dict[str, Any]) -> list[str] | str:
-    """The visible controls as one readable line each, without ids or geometry."""
+    """The visible controls as one readable line each, without ids or geometry.
+    Already-screened state (as saved in events.jsonl) is returned unchanged."""
+    if isinstance(observation, (list, str)):
+        return observation
     if observation.get("tree_error"):
         return f"Accessibility unavailable: {observation['tree_error']}"
     lines = []

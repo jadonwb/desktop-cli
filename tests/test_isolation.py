@@ -46,7 +46,8 @@ def test_private_environment_removes_host_bindings(tmp_path):
     assert env['DBUS_SESSION_BUS_ADDRESS'] == f'unix:path={root}/bus'
     assert env['DESKTOP_MCP_ISOLATED'] == '1'
     assert env['GTK_USE_PORTAL'] == '0'
-    assert env['HOME'] == host['HOME']  # Session/input boundary, not a file sandbox.
+    assert env['HOME'] == str(root/'home')  # tests never touch the user's files
+    assert env['XDG_CONFIG_HOME'] == str(root/'home/.config')
 
 
 def test_private_bus_has_no_desktop_service_activation():

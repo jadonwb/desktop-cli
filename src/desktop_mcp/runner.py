@@ -298,13 +298,12 @@ class Run:
                     evaluate(spec, state, history)["status"] == "passed" for spec in milestone.assertions):
                 return self.finish(milestone, result, state, history, "assertions", None)
             tree = state["tree"]
+            offered = [o for o in candidates(tree, self.mission.values) if o.key not in blocked]
             image = None
-            if self.images != "never" and (use_images or state.get("tree_error") or len(tree) < 4
-                                           or milestone.target
+            if self.images != "never" and (use_images or not offered or milestone.target
                                            or any(n.get("role") in ("drawing area", "canvas") for n in tree)):
                 image = self.bundle.decision_image(self.capture())
                 start_image = start_image or image
-            offered = [o for o in candidates(tree, self.mission.values) if o.key not in blocked]
             if image:
                 offered += visual.options(milestone.instruction, self.mission.values, milestone.target)
             if not offered:

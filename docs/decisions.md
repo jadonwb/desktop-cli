@@ -52,7 +52,7 @@ synthetic fixtures alone would overfit.
 | tree walk | 300 nodes, depth 14 | limit | accessibility nodes read per observation |
 | packet | 100 nodes, 24 labels | limit | nodes kept for Jev; all controls are always kept |
 | options | 250 | limit | more pauses with `context_budget` |
-| auto images | tree under 4 nodes | default | when `images=auto` adds a screenshot without other triggers |
+| auto images | no accessible option | rule | `images=auto` adds a screenshot when the tree yields no option, a `Target:` is given, a canvas is present, or an accessible attempt failed |
 
 ## Input and recording
 
@@ -75,6 +75,12 @@ synthetic fixtures alone would overfit.
 
 Newest first. Each records what was decided, why, and the evidence.
 
+- **2026-11-15: Isolated sessions get a private, empty HOME.** Aether's Apply
+  and Live write theme files under `$HOME` and run Omarchy scripts; with the
+  real HOME a stray click in a test could re-theme the user's desktop. Every
+  fixture still passes with the private home.
+- **2026-11-15: Screenshots whenever no accessible option exists.** "Tree under
+  4 nodes" missed Aether: 5 nodes, none of them controls, so `no_candidates`.
 - **2026-11-15: Stalls count repeats in a row, at the same place.** "Same
   option on an unchanged screen" stalled omacalc's 4-1-4: its display is not in
   the accessibility tree, so the tree looked unchanged. Repeats are legitimate

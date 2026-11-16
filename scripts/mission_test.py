@@ -124,6 +124,18 @@ Launch: ["omacalc"]
 4. Click the equals key.
    Expect: The display shows the result of the calculation.
 '''
+    if '--aether' in sys.argv:
+        # Aether's web UI exposes no accessibility; everything is image-grounded.
+        mission = '''App: Aether
+Purpose: Change Aether's palette with a preset, the light mode and the vibrance slider
+Launch: ["aether"]
+1. Open the Presets list in the sidebar and choose the Nord preset.
+   Expect: The editor shows the Nord color palette.
+2. Switch the palette mode to Light.
+   Expect: The Light palette mode is selected.
+3. Drag the Vibrance slider to its right end.
+   Expect: The Vibrance value is at its maximum.
+'''
     (output / "mission.md").write_text(mission)
     session_keys = {'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS',
                     'HYPRLAND_INSTANCE_SIGNATURE', 'WAYLAND_DISPLAY', 'XDG_CONFIG_HOME',
@@ -177,8 +189,8 @@ Launch: ["omacalc"]
             for check in data['verification']['agent_checks']:
                 assert check['status'] == 'pending'
                 assert Path(check['evidence']['screenshot']).is_file()
-            if '--omacalc' in sys.argv:
-                print('PASS: omacalc mission completed; inspect the frames for the result')
+            if '--omacalc' in sys.argv or '--aether' in sys.argv:
+                print('PASS: mission completed; inspect the frames for the result')
                 return
             if not {'--visual', '--no-accessibility', '--nvim'} & set(sys.argv):
                 assert len(data['verification']['measurements']) == 8

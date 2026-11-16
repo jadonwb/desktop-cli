@@ -88,9 +88,14 @@ def private_environment(root: Path, evidence: Path, host: dict[str, str]) -> dic
                GTK_USE_PORTAL='0', GIO_USE_VFS='local', GSETTINGS_BACKEND='memory',
                XDG_SESSION_TYPE='wayland', XDG_CURRENT_DESKTOP='Hyprland',
                AQ_DRM_DEVICES='/dev/null', DESKTOP_MCP_ISOLATED='1')
+    # A private, empty home: apps under test never read or write the user's
+    # files, including tools that ignore XDG and write under ~.
+    home = root / 'home'
+    home.mkdir(mode=0o700)
+    env['HOME'] = str(home)
     for name in ('CONFIG', 'DATA', 'CACHE'):
-        path = root / name.lower()
-        path.mkdir(mode=0o700)
+        path = home / {'CONFIG': '.config', 'DATA': '.local/share', 'CACHE': '.cache'}[name]
+        path.mkdir(mode=0o700, parents=True)
         env[f'XDG_{name}_HOME'] = str(path)
     env['XDG_STATE_HOME'] = str(evidence/'state')
     return env
