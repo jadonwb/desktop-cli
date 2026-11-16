@@ -1,115 +1,48 @@
 # Decisions and tuning values
 
-Every hand-picked number and design choice, with where it came from. Status:
+Three kinds of number live in this codebase, and they are kept apart on purpose:
 
-- **default**: a reasonable starting value, not yet measured on real apps.
-- **measured**: chosen from eval or replay data, cited.
-- **limit**: a safety bound, not a quality setting.
+- **model thresholds** decide whether Jev acts; only these need calibration;
+- **heuristics** make a behaviour work; they fail safe, so a wrong value costs a pause;
+- **safety limits** bound cost.
 
-Change a value only with evidence from `scripts/replay.py` and
-`scripts/eval.py`, and record the change and its numbers here.
+Every change is recorded with its evidence at the end of this file.
 
-## Jev thresholds (`src/desktop_mcp/decide.py`)
+## Model thresholds (`src/desktop_mcp/decide.py`)
 
-| Name | Value | Status | Meaning |
+| Name | Value | Basis | What would change it |
 | --- | --- | --- | --- |
-| `DONE_AT` | 0.7 | default (TypeSafe's suggested Noul threshold) | `done` probability that completes a milestone |
-| `ACT_AT` | 0.7 | default (TypeSafe's suggested Noul threshold) | an option's probability of carrying out the milestone, required to act |
-| `VISIBLE_AT` | 0.7 | default | target presence required before image-grounded input |
-| `ANCHOR_AT` | 0.5 | default | top drag-anchor probability required to release there |
+| `DONE_AT` | 0.7 | TypeSafe's suggested Noul threshold | recorded decisions labelled by outcome |
+| `ACT_AT` | 0.7 | TypeSafe's suggested Noul threshold | recorded decisions labelled by outcome |
+| `VISIBLE_AT` | 0.7 | TypeSafe's suggested Noul threshold | image-grounded candidates that failed presence |
+| `ANCHOR_AT` | 0.5 | top of a five-way choice | mis-released drags |
 
-Calibrating these needs replayed decisions with known right/wrong labels from
-varied apps (the acceptance scenarios in `spec.md`). Fitting them to the
-synthetic fixtures alone would overfit.
+All four are defaults today. `scripts/replay.py` turns recorded decisions into a
+labelled set (probability + what the run actually did), so calibration is a data
+task, not a judgement call.
 
-## Loop limits
+## Heuristics
 
-| Name | Value | Status | Meaning |
-| --- | --- | --- | --- |
-| `STEPS_PER_MILESTONE` | 20 | limit | decisions per milestone before `stalled` |
-| `REPEAT_STREAK` | 2 | default | same option at the same place chosen more times in a row than this stalls |
-| `SCROLL_STREAK` | 6 | default | the same for scrolls, which legitimately repeat |
-| `FOLLOW_LIMIT` | 5 | limit | windows one milestone may move through before it pauses |
-| `SPOT` | 0.03 | default | targets whose centers fall in the same 3%-of-window cell count as the same place for the streaks |
-| `max_actions` | 80 | limit | input actions per run (caller can set 1–500) |
-| `timeout_ms` | 120000 | limit | run time (caller can set 1000–600000) |
-| recent actions | last 3 | default | actions Jev sees in `recent_actions` |
+| Name | Value | Job |
+| --- | --- | --- |
+| `SETTLE_S` / `STABLE_S` | 0.8 s / 0.12 s | how long to wait for a change to appear and hold still |
+| `REPEAT_STREAK` / `SCROLL_STREAK` | 2 / 6 | same action at the same place in a row before `stalled` |
+| `SPOT` | 0.03 | how close two targets must be to count as the same place |
+| `REFINE_BELOW` / `REFINE_CROP` | 0.1 / 400 px | when a click target is small enough for a closer look |
+| `MOTION_DIFF` / `STALL_DIFF` | 1.0 / 0.35 | pixel difference for motion and for a stall, on 0–255 grey |
+| transition frames | 30 fps, −0.2…+1.0 s | decode window per recorded action |
 
-## Timing (`src/desktop_mcp/runner.py`)
+## Safety limits
 
-| Name | Value | Status | Meaning |
-| --- | --- | --- | --- |
-| `SETTLE_S` | 0.8 s | default | longest wait for the UI to change after an action |
-| `STABLE_S` | 0.12 s | default | how long a changed UI must hold still to count as settled |
-| poll interval | 0.04 s / 0.25 s | default | accessible / image-grounded settle polling |
-| launch wait | 10 s | limit | time for a launched app to open its window |
-| double-click gap | 0.08 s | default | between the two clicks |
-| drag duration | 0.25 s | default | pointer travel time |
-
-## Observation size
-
-| Name | Value | Status | Meaning |
-| --- | --- | --- | --- |
-| tree walk | 300 nodes, depth 14 | limit | accessibility nodes read per observation |
-| packet | 100 nodes, 24 labels | limit | nodes kept for Jev; all controls are always kept |
-| options | 250 | limit | more pauses with `context_budget` |
-| auto images | no accessible option | rule | `images=auto` adds a screenshot when the tree yields no option, a `Target:` is given, a canvas is present, or an accessible attempt failed |
-
-## Input and recording
-
-| Name | Value | Status | Meaning |
-| --- | --- | --- | --- |
-| scroll amount | 3 steps | default | per scroll action |
-| frame sheets | last 8 actions, 7 frames at 10 fps, −0.1 s to +0.5 s | default | per-action frames from a `Record:` video |
-| recorder start | stream over 1000 bytes within 10 s | limit | readiness before input is delivered |
-
-## Open issues
-
-- **Visual-only sliders have no exact path, measured three ways.** On Aether:
-  clicking the track moves the knob but leaves the value at 0; ten Right presses
-  after focusing change nothing; the readout beside the slider is not an
-  editable field (typing 40 leaves 0). Only a drag commits a value, and Jev's
-  release box is the knob's own box. Accessible sliders are exact through
-  `set_value`, which is the supported precise path.
-
-- **Slider precision is not solved, only retried.** A drag is re-attempted from
-  the freshly located knob up to `DRAG_TRIES` times at `DRAG_AT` (`continue` in
-  `decide`), which is app-agnostic and bounded. But Jev's release box is the
-  knob's own box, so "center" of it barely moves: three Aether retries moved the
-  Vibrance knob 167 → 161 → 152, backwards. A pixel-measured track was tried and
-  withdrawn: on Aether the row contained a full-width line whose knob position
-  did not match the displayed value, so the geometry was a guess. Sliders need a
-  model of the widget that isn't app-specific (e.g. arrow-key stepping, or a
-  readout the tool can verify), and until then no slider assertion is claimed.
-- **Thin sliders can't be dragged to an end.** Jev's box for Aether's Vibrance
-  track lands within a few percent of the true track, and a drag from the knob
-  to the box edge moved the value from 0 to 40, not its maximum. Full-frame and
-  cropped questions about the track were tried; both stay imprecise at this
-  width (the crop centred on the knob cannot see the track's far end). Precise
-  slider values need a different mechanism, e.g. a per-toolkit hint or
-  drag-until-value-changes.
-- **A click that lands but doesn't complete repeats.** After a click on a
-  segment of a small switch, `done` can stay below 0.7 while the click option
-  scores high again; the second identical click then stalls on
-  `REPEAT_STREAK`. Seen once in two Aether runs at the Light/Dark switch.
-
-- **Generic visual clicks look like repeats (blocks the Aether test).** On
-  the screenshot path every click has the same label ("Click the control the
-  milestone needs next"), and the per-option question's false criterion says
-  "repeats an action in `recent_actions`". After one click Jev scores the next,
-  different click 0.60 (below `ACT_AT`), so the run pauses. Replayed on the
-  saved Aether decision, 3 trials each: current wording 0.60–0.62; without the
-  repeat clause 0.70–0.77; without `recent_actions` 0.75–0.80. Candidate fix:
-  drop the repeat clause for image-grounded options (same-place repeats are
-  already bounded by `REPEAT_STREAK`). Check with replay on the
-  no-accessibility runs, then eval, before landing.
-
-- **Scroll milestone borderline.** After one scroll on the no-accessibility
-  fixture, `done` lands near 0.68 and the scroll option near 0.32 in about 1 of
-  5 runs, which pauses as uncertain. A truth-table row "done ≥ 0.5 and every
-  option ≤ 0.3 counts as done" changed 0 of 155 recorded decisions (the paused
-  case scored 0.32), so it was not added. Lowering a cut to catch this one case
-  would be fitting to a fixture; revisit with real-app data.
+| Limit | Value |
+| --- | --- |
+| steps per milestone | 20 |
+| actions per run | 80 (caller: 1–500) |
+| run time | 120 s (caller: 1–600 s) |
+| accessibility nodes read / sent | 300 / 100 |
+| options offered | 250 |
+| windows followed per milestone | 5 |
+| actions decoded per recording | 8 |
 
 ## Design decisions
 
@@ -123,6 +56,11 @@ Newest first. Each records what was decided, why, and the evidence.
   fixture, smooth scrolling off gives a one-frame jump (33 ms); smooth scrolling
   on gives +100…+400 ms with a 33 ms stall and the result readable at +233 ms.
   Cost: 36 frames per action decoded, ~10 Jev calls per action.
+- **2026-11-16: The drag retry was removed.** It acted above `DRAG_AT` 0.4
+  when a drag had not finished. It fired four times in 250 recorded runs, moved
+  the knob backwards each time, and never completed a milestone, so it was one
+  more way to act on weak evidence with nothing to show for it. Slider precision
+  stays an open issue and the plain threshold pauses instead.
 - **2026-11-16: Focus guarding only applies on a live desktop.** In an isolated
   session nobody else can touch the session, so a focus change is the app's own
   doing: the guard returns early and the run follows any focused window,

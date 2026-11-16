@@ -119,18 +119,3 @@ def test_detail_crop_is_offered_after_an_image_grounded_action():
     assert all(ref not in str(q) for k, q in questions.items() if k != "done")
     _, _, images = d.request("Select Light.", None, {}, [VISUAL], [], {}, None, None, None, "/crop.png")
     assert "/crop.png" not in images.values()
-
-
-def test_a_drag_that_fell_short_continues_at_a_lower_bar():
-    drag = Option("visual_drag", "Drag the Vibrance slider to its destination", {"action": "drag"})
-    answers = {"done": {"noul": .1}, "option_0": {"noul": .55},
-               "target_visible": {"noul": .95}, "target_box": BOX,
-               "destination_visible": {"noul": .9}, "destination_box": BOX,
-               "destination_anchor": {"choice": "center", "probabilities": {"center": .9}}}
-    assert d.decide(answers, [drag]).reason == "uncertain"      # normally below ACT_AT
-    follow = d.decide(answers, [drag], again="visual_drag")
-    assert follow.kind == "act" and follow.reason == "continue"
-    assert follow.target == BOX["box"] and follow.destination == BOX["box"] and follow.anchor == "center"
-    assert d.decide(answers, [drag], again="some_other_option").kind == "pause"
-    answers["option_0"]["noul"] = .3                             # too weak even to continue
-    assert d.decide(answers, [drag], again="visual_drag").kind == "pause"

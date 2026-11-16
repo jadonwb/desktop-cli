@@ -24,7 +24,7 @@ from . import ops, timeline, visual
 from .assertions import describe, evaluate
 from .backends import atspi, hyprland, jev, wayland_input
 from .context import pane_context
-from .decide import (DONE_AT, DRAG_TRIES, REFINE_CROP, REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide,
+from .decide import (DONE_AT, REFINE_CROP, REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide,
                      needs_refinement, refine_request, refined_box, request)
 from .errors import ToolError
 from .evidence import Bundle, Recording
@@ -317,7 +317,6 @@ class Run:
             result["inputs_done"] += 1
         last, streak = None, 0
         last_target = None  # frame box of the last image-grounded action in this milestone
-        last_drag, drags = None, 0
         self.follows = 0
         start_image = None
         blocked: set[str] = set()
@@ -347,8 +346,7 @@ class Run:
             if image and last_target:
                 detail = str(self.bundle.path / "decisions" / f"detail-{self.bundle.decisions + 1:03d}.png")
                 visual.crop(image, last_target, REFINE_CROP, detail)
-            decision = self.ask(milestone, selected["observation"], offered, recent, image, start_image,
-                                detail, again=last_drag if drags < DRAG_TRIES else None)
+            decision = self.ask(milestone, selected["observation"], offered, recent, image, start_image, detail)
             if decision.kind == "act" and needs_refinement(decision):
                 decision = self.refine(milestone, image, decision)
             if decision.kind == "done":
@@ -375,8 +373,6 @@ class Run:
                 self.deliver(decision.option, decision, state, history, result)
                 if decision.option.visual and decision.option.payload["action"] != "scroll":
                     last_target = decision.target
-                if decision.option.payload["action"] == "drag":
-                    last_drag, drags = decision.option.key, drags + 1
             except ToolError as exc:
                 if decision.option.node and self.images != "never" and exc.reason in (
                         "action_not_supported", "target_not_found"):
@@ -409,7 +405,7 @@ class Run:
 
     def ask(self, milestone: Milestone, observation: dict, offered: list[Option],
             recent: list[dict], image: str | None, start_image: str | None = None,
-            detail: str | None = None, again: str | None = None) -> Decision:
+            detail: str | None = None) -> Decision:
         expected = milestone.expectations + [describe(spec) for spec in milestone.assertions]
         state, questions, images = request(milestone.instruction, milestone.target, observation,
                                            offered, recent, self.mission.values, image, expected,
@@ -419,7 +415,7 @@ class Run:
         response = jev.decide(state, questions, images=images)
         self.bundle.decisions += 1
         answers = response.get("answers") or {}
-        decision = decide(answers, offered, again=again)
+        decision = decide(answers, offered)
         self.bundle.event("decision", state=state, questions=questions, images=images, answers=answers,
                           offered={o.key: o.label for o in offered}, elapsed_ms=round((time.monotonic() - started) * 1000),
                           outcome=decision.kind, option=decision.option.key if decision.option else None,

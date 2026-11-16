@@ -16,8 +16,6 @@ DONE_AT = 0.7      # `done` probability that completes a milestone
 ACT_AT = 0.7       # an option's probability of carrying out the milestone, required to act
 VISIBLE_AT = 0.7   # target presence required for image-grounded input
 ANCHOR_AT = 0.5    # top drag-anchor probability required to release there
-DRAG_AT = 0.4      # a drag that has not finished may continue above this probability
-DRAG_TRIES = 3     # drags of one slider in a milestone before it pauses
 REFINE_BELOW = 0.1 # click targets narrower or shorter than this fraction get a closer look
 REFINE_CROP = 400  # side of the native-resolution crop used for that closer look, in pixels
 # The runner stalls when the same option at the same place is chosen more than
@@ -213,7 +211,7 @@ def _box(answers: dict, key: str) -> dict[str, float] | None:
     return {"left": left, "top": top, "right": right, "bottom": bottom}
 
 
-def decide(answers: dict[str, Any], offered: list[Option], *, again: str | None = None) -> Decision:
+def decide(answers: dict[str, Any], offered: list[Option]) -> Decision:
     """done → done; else the best option at ACT_AT acts, accessible before visual;
     else pause, because no action clearly carries out the milestone."""
     done = _p(answers, "done")
@@ -222,13 +220,6 @@ def decide(answers: dict[str, Any], offered: list[Option], *, again: str | None 
     scored = [(_p(answers, key), not option.visual, -i, option)
               for i, (key, option) in enumerate(option_ids(offered).items())]
     ready = [entry for entry in scored if entry[0] >= ACT_AT]
-    if not ready and again:
-        # A drag often lands short (Jev's box for a track is a few percent wide);
-        # carrying on toward the same control is right while it is still plausible.
-        repeat = [entry for entry in scored if entry[3].key == again and entry[0] >= DRAG_AT]
-        if repeat:
-            best = max(repeat, key=lambda entry: entry[0])
-            return _ground(Decision("act", best[3], "continue", done=done, chosen=best[0]), answers)
     if not ready:
         best = max(scored, key=lambda entry: entry[0], default=None)
         return Decision("pause", best[3] if best else None, "uncertain", done, best[0] if best else 0.0)

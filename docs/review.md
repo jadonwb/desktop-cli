@@ -54,9 +54,11 @@ kind of heuristic to be wrong about.
 
 1. **Split `docs/decisions.md`**: four model thresholds with what evidence would
    change them; one compact table for heuristics and limits. No per-value prose.
+   *Done 2026-11-16.*
 2. **Delete the drag retry** (`DRAG_AT`, `DRAG_TRIES`, the `again` parameter and
    the `continue` reason). One fewer way to act on a weak signal; the plain 0.7
    threshold pauses instead. Slider precision stays an open issue.
+   *Done 2026-11-16.*
 3. **Hold out one app** that none of this work has used, and add it as an
    acceptance scenario before changing any threshold. Without it, "it passes"
    keeps meaning "it passes on the apps we tuned on".
