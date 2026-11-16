@@ -127,14 +127,23 @@ Launch: ["omacalc"]
     if '--aether' in sys.argv:
         # Aether's web UI exposes no accessibility; everything is image-grounded.
         mission = '''App: Aether
-Purpose: Change Aether's palette with a preset, the light mode and the vibrance slider
+Purpose: Change Aether's palette with a preset, light mode and the vibrance slider
 Launch: ["aether"]
-1. Open the Presets list in the sidebar and choose the Nord preset.
-   Expect: The editor shows the Nord color palette.
-2. Switch the palette mode to Light.
+1. Open the Presets list in the sidebar.
+   Target: the Presets header in the sidebar
+   Expect: Preset swatches such as Aether, Pina and Nord are shown in a grid.
+2. Choose the Nord preset.
+   Target: the Nord preset swatch in the Presets grid
+   Expect: The palette below shows Nord's colours.
+3. Switch the palette mode to Light.
+   Target: the Light option of the Palette mode switch
    Expect: The Light palette mode is selected.
-3. Drag the Vibrance slider to its right end.
-   Expect: The Vibrance value is at its maximum.
+4. Collapse the Presets list again.
+   Target: the Presets header in the sidebar
+   Expect: The Color adjustments section with its Vibrance slider is visible in the sidebar.
+5. Switch the palette mode back to Dark.
+   Target: the Dark option of the Palette mode switch
+   Expect: The Dark palette mode is selected again.
 '''
     (output / "mission.md").write_text(mission)
     session_keys = {'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS',

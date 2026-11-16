@@ -82,6 +82,7 @@ def app(monkeypatch, tmp_path):
     monkeypatch.setattr(runner.wayland_input, "interrupt", lambda: None)
     monkeypatch.setattr(runner.jev, "configured", lambda: True)
     monkeypatch.setattr(runner, "SETTLE_S", 0.05)
+    monkeypatch.setattr(decide, "REFINE_BELOW", 0)  # tests opt in to the closer look
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     runner.RUNS.clear()
     return app
@@ -271,3 +272,26 @@ def test_visual_click_uses_the_grounded_box(app, monkeypatch):
     assert result["status"] == "completed", result["failure"]
     assert app.clicks[0] == {"x": 220, "y": 165}
     assert {"target_visible", "target_box"} <= set(calls[0])
+
+
+def test_small_click_target_is_relocated_on_a_crop(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(decide, "REFINE_BELOW", 0.1)
+    monkeypatch.setattr(runner.Run, "observe", lambda self: {"tree": [], "tree_error": "no accessibility"})
+    monkeypatch.setattr(runner.hyprland, "match_window", lambda address: WINDOW)
+    calls = []
+
+    def jev(state, questions, images=None):
+        calls.append(questions)
+        if "box" in questions:  # the closer look: the crop is the whole 400x300 frame
+            return {"answers": {"visible": {"noul": .95},
+                                "box": {"box": {"left": .70, "top": .40, "right": .74, "bottom": .44}}}}
+        if len(calls) > 2:
+            return {"answers": {"done": {"noul": .9}}}
+        return {"answers": {"done": {"noul": .1}, **pick(questions, "Click"), "target_visible": {"noul": .95},
+                            "target_box": {"box": {"left": .5, "top": .4, "right": .55, "bottom": .45}}}}
+
+    monkeypatch.setattr(runner.jev, "decide", jev)
+    result = asyncio.run(runner.dispatch({"op": "run", "images": "auto",
+                                          "mission": "App: fixture\n1. Click Light.\n   Expect: Light.\n"}))
+    assert result["status"] == "completed", result["failure"]
+    assert app.clicks[0] == {"x": 288, "y": 126}  # the refined box, not the first one

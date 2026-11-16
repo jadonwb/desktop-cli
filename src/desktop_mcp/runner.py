@@ -23,7 +23,8 @@ from . import ops, visual
 from .assertions import describe, evaluate
 from .backends import atspi, hyprland, jev, wayland_input
 from .context import pane_context
-from .decide import REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide, request
+from .decide import (REFINE_CROP, REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide,
+                     needs_refinement, refine_request, refined_box, request)
 from .errors import ToolError
 from .evidence import Bundle, Recording
 from .isolation import check_boundary
@@ -288,6 +289,7 @@ class Run:
             self.deliver(option, Decision("act", option), self.observe(), history, result)
             result["inputs_done"] += 1
         last, streak = None, 0
+        last_target = None  # frame box of the last image-grounded action in this milestone
         start_image = None
         blocked: set[str] = set()
         use_images = self.images == "always"
@@ -312,7 +314,13 @@ class Run:
             if not selected["selection"]["controls_complete"] or len(offered) > 250:
                 raise ToolError("context_budget", "too many visible controls; narrow the view first")
             recent = [{"action": h["summary"], "changed": h["changed"]} for h in history]
-            decision = self.ask(milestone, selected["observation"], offered, recent, image, start_image)
+            detail = None
+            if image and last_target:
+                detail = str(self.bundle.path / "decisions" / f"detail-{self.bundle.decisions + 1:03d}.png")
+                visual.crop(image, last_target, REFINE_CROP, detail)
+            decision = self.ask(milestone, selected["observation"], offered, recent, image, start_image, detail)
+            if decision.kind == "act" and needs_refinement(decision):
+                decision = self.refine(milestone, image, decision)
             if decision.kind == "done":
                 return self.finish(milestone, result, state, history, "jev", decision.done)
             if decision.kind == "pause":
@@ -335,6 +343,8 @@ class Run:
                 raise ToolError("stalled", "the same action keeps being chosen without finishing the milestone")
             try:
                 self.deliver(decision.option, decision, state, history, result)
+                if decision.option.visual and decision.option.payload["action"] != "scroll":
+                    last_target = decision.target
             except ToolError as exc:
                 if decision.option.node and self.images != "never" and exc.reason in (
                         "action_not_supported", "target_not_found"):
@@ -345,12 +355,30 @@ class Run:
                 raise
         raise ToolError("stalled", f"milestone exceeded {STEPS_PER_MILESTONE} steps")
 
+    def refine(self, milestone: Milestone, image: str, decision: Decision) -> Decision:
+        """Re-locate a small click target on a native-resolution crop around it."""
+        path = str(self.bundle.path / "decisions" / f"refine-{self.bundle.decisions + 1:03d}.png")
+        region = visual.crop(image, decision.target, REFINE_CROP, path)
+        state, questions, images = refine_request(milestone.instruction, milestone.target, path)
+        self.guard()
+        started = time.monotonic()
+        answers = jev.decide(state, questions, images=images).get("answers") or {}
+        self.bundle.decisions += 1
+        inner = refined_box(answers)
+        self.bundle.event("refine", state=state, questions=questions, images=images, answers=answers,
+                          region=region, elapsed_ms=round((time.monotonic() - started) * 1000))
+        if inner is None:
+            return Decision("pause", decision.option, "target_not_found", decision.done, decision.chosen)
+        decision.target = visual.uncrop(inner, region, image)
+        return decision
+
     def ask(self, milestone: Milestone, observation: dict, offered: list[Option],
-            recent: list[dict], image: str | None, start_image: str | None = None) -> Decision:
+            recent: list[dict], image: str | None, start_image: str | None = None,
+            detail: str | None = None) -> Decision:
         expected = milestone.expectations + [describe(spec) for spec in milestone.assertions]
         state, questions, images = request(milestone.instruction, milestone.target, observation,
                                            offered, recent, self.mission.values, image, expected,
-                                           start_image)
+                                           start_image, detail)
         self.guard()
         started = time.monotonic()
         response = jev.decide(state, questions, images=images)

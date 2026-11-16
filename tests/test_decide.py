@@ -110,3 +110,12 @@ def test_screen_lists_controls_without_ids_or_geometry():
                              "context": "Preferences / Scrolling", "bounds": [1, 2, 3, 4]}]}
     assert d.screen(observation) == ["check box “Smooth scrolling” in Preferences / Scrolling (off)"]
     assert d.screen({"tree_error": "no frame"}).startswith("Accessibility unavailable")
+
+
+def test_detail_crop_is_offered_after_an_image_grounded_action():
+    _, questions, images = d.request("Select Light.", None, {}, [VISUAL], [], {}, "/b.png", None, None, "/crop.png")
+    ref = next(r for r, path in images.items() if path == "/crop.png")
+    assert ref in questions["done"]["instructions"]["question"]
+    assert all(ref not in str(q) for k, q in questions.items() if k != "done")
+    _, _, images = d.request("Select Light.", None, {}, [VISUAL], [], {}, None, None, None, "/crop.png")
+    assert "/crop.png" not in images.values()

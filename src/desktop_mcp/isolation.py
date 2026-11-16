@@ -181,7 +181,7 @@ class IsolatedSession:
         self.launch([registry])
         config = self.root/'hyprland.lua'
         config.write_text('hl.monitor({output="",mode="1280x720@60",position="auto",scale=1})\n'
-                          'hl.config({animations={enabled=false},misc={disable_hyprland_logo=true,disable_splash_rendering=true,disable_watchdog_warning=true}})\n')
+                          'hl.config({animations={enabled=false},misc={disable_hyprland_logo=true,disable_splash_rendering=true,disable_watchdog_warning=true},cursor={invisible=true}})\n')
         # Host exec rules apply before mapping and follow only this launch.
         # The wrapper retains the host exec token while replacing its environment.
         launch_file = self.root/'launch.json'

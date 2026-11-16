@@ -42,15 +42,14 @@ def replay(event: dict) -> tuple[str, str]:
     _, questions, images = decide.request(
         state["milestone"], state.get("target_hint"), state["ui"], offered, state["recent_actions"],
         state["input_values"], saved.get(state.get("current_frame")),
-        [state["expected_result"]] if "expected_result" in state else None, saved.get(state.get("start_frame")))
+        [state["expected_result"]] if "expected_result" in state else None, saved.get(state.get("start_frame")),
+        next((path for ref, path in saved.items() if ref.startswith("detail_")), None))
     fresh = dict(state, ui=decide.screen(state["ui"]))
+    refs = {path: ref for ref, path in images.items()}
     for name in ("current_frame", "start_frame"):
         fresh.pop(name, None)
-    refs = {path: ref for ref, path in images.items()}
-    if saved.get(state.get("current_frame")) in refs:
-        fresh["current_frame"] = refs[saved[state["current_frame"]]]
-    if saved.get(state.get("start_frame")) in refs:
-        fresh["start_frame"] = refs[saved[state["start_frame"]]]
+        if saved.get(state.get(name)) in refs:
+            fresh[name] = refs[saved[state[name]]]
     new = decide.decide(jev.decide(fresh, questions, images=images).get("answers") or {}, offered)
     return new.kind, new.option.key if new.option and new.kind == "act" else ""
 

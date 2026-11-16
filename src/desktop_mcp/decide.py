@@ -16,6 +16,8 @@ DONE_AT = 0.7      # `done` probability that completes a milestone
 ACT_AT = 0.7       # an option's probability of carrying out the milestone, required to act
 VISIBLE_AT = 0.7   # target presence required for image-grounded input
 ANCHOR_AT = 0.5    # top drag-anchor probability required to release there
+REFINE_BELOW = 0.1 # click targets narrower or shorter than this fraction get a closer look
+REFINE_CROP = 400  # side of the native-resolution crop used for that closer look, in pixels
 # The runner stalls when the same option at the same place is chosen more than
 # this many times in a row. Repeats are allowed (a calculator's 4-1-4, a double
 # press); the step limit bounds alternating loops.
@@ -79,14 +81,16 @@ def screen(observation: dict[str, Any]) -> list[str] | str:
 def request(instruction: str, target_hint: str | None, observation: dict[str, Any],
             offered: list[Option], recent: list[dict[str, Any]], values: dict[str, Any],
             image: str | None, expected: list[str] | None = None,
-            start_image: str | None = None) -> tuple[dict, dict, dict[str, str]]:
+            start_image: str | None = None, detail: str | None = None) -> tuple[dict, dict, dict[str, str]]:
     """Build (state, questions, images) for one jev.decide call.
 
     `expected` is the milestone's stated outcome (its Expect/Assert lines). Jev
     uses it only to know when to stop acting; the calling agent and code still
     judge whether the outcome is correct. `start_image` is the frame from when
     the milestone began, so relative outcomes ("later rows are visible") can be
-    judged by comparison.
+    judged by comparison. `detail` is a native-resolution crop around the last
+    image-grounded action, so a small result (a selected toggle segment) is
+    visible despite downscaling.
     """
     ids = option_ids(offered)
     state: dict[str, Any] = {
@@ -108,6 +112,11 @@ def request(instruction: str, target_hint: str | None, observation: dict[str, An
         images[ref] = start_image
         state["start_frame"] = ref
         compare = " Compare `current_frame` with `start_frame`, the view when the milestone began."
+    if image and detail:
+        # Only `done` sees the crop: a cut-off region misleads the per-option questions.
+        ref = "detail_" + uuid.uuid4().hex[:12]
+        images[ref] = detail
+        compare += f" This full-resolution view of where the last action happened may show its result: {ref}"
     questions: dict[str, Any] = {
         "done": {"type": "noul", "instructions": {
             "question": "Has `milestone` been carried out, so the UI now shows `expected_result`?" + compare,
@@ -121,7 +130,11 @@ def request(instruction: str, target_hint: str | None, observation: dict[str, An
             "criteria": {
                 "true": "The action makes a change the milestone asks for, or opens the page, tab, menu or "
                         "region where the milestone continues.",
-                "false": "The action does something the milestone does not ask for, or repeats an action in "
+                # Image-grounded labels are generic ("Click the control..."), so a new
+                # click reads like a repeat; REPEAT_STREAK bounds real repeats instead.
+                "false": "The action does something the milestone does not ask for."
+                         if option.visual else
+                         "The action does something the milestone does not ask for, or repeats an action in "
                          "`recent_actions` whose result is already shown."}}}
     if image and any(o.visual for o in offered):
         context = {"milestone": instruction}
@@ -148,6 +161,32 @@ def request(instruction: str, target_hint: str | None, observation: dict[str, An
                 "criteria": {"center": "Its center.", "left": "Its left end.", "right": "Its right end.",
                              "top": "Its top end.", "bottom": "Its bottom end."}}
     return state, questions, images
+
+
+def needs_refinement(decision: Decision) -> bool:
+    """Small click targets sit next to other small controls (a Dark/Light toggle);
+    the full-frame box can straddle both, so they get a second, closer box."""
+    box = decision.target
+    return (decision.option is not None and decision.option.visual and box is not None
+            and decision.option.payload["action"] not in ("scroll", "drag")
+            and min(box["right"] - box["left"], box["bottom"] - box["top"]) < REFINE_BELOW)
+
+
+def refine_request(instruction: str, target_hint: str | None, crop: str) -> tuple[dict, dict, dict[str, str]]:
+    ref = "detail_" + uuid.uuid4().hex[:12]
+    context = {"milestone": instruction, **({"target_hint": target_hint} if target_hint else {})}
+    questions = {
+        "visible": {"type": "noul", "instructions": {
+            **context, "question": "Is the control the milestone needs next visible in `detail`?"}},
+        "box": {"type": "box", "instructions": {
+            **context, "question": "Where in `detail` is the control the milestone needs next? Box only that control."}},
+    }
+    return {"milestone": instruction, "detail": ref}, questions, {ref: crop}
+
+
+def refined_box(answers: dict) -> dict[str, float] | None:
+    """The box within the crop, or None when the closer look can't find the target."""
+    return _box(answers, "box") if _p(answers, "visible") >= VISIBLE_AT else None
 
 
 def _p(answers: dict, key: str) -> float:

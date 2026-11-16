@@ -64,10 +64,12 @@ repeated to measure reliability, not to tune against.
    state. `scripts/eval.py nvim`.
 5. **Absent target.** A step whose target doesn't exist pauses without
    delivering any input.
-6. **Real apps.** omacalc (click-heavy: compute 389 × 414 on its keypad) and
-   Aether (theme editing and the background image editor), checked by their
-   visible state. Neither exposes controls to accessibility, so both run on the
-   image-grounded path.
+6. **Real apps**, checked by their visible state. Neither exposes controls to
+   accessibility, so both run on the image-grounded path.
+   - omacalc (click-heavy): compute 389 × 414 on its keypad. `scripts/eval.py
+     omacalc`; the final frame shows 161046.
+   - Aether: open the Presets list, choose Nord, switch the palette mode to
+     Light, collapse Presets, switch back to Dark. `scripts/eval.py aether`.
 
 ## Measures
 

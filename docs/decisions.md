@@ -64,6 +64,18 @@ synthetic fixtures alone would overfit.
 
 ## Open issues
 
+- **Thin sliders can't be dragged to an end.** Jev's box for Aether's Vibrance
+  track lands within a few percent of the true track, and a drag from the knob
+  to the box edge moved the value from 0 to 40, not its maximum. Full-frame and
+  cropped questions about the track were tried; both stay imprecise at this
+  width (the crop centred on the knob cannot see the track's far end). Precise
+  slider values need a different mechanism, e.g. a per-toolkit hint or
+  drag-until-value-changes.
+- **A click that lands but doesn't complete repeats.** After a click on a
+  segment of a small switch, `done` can stay below 0.7 while the click option
+  scores high again; the second identical click then stalls on
+  `REPEAT_STREAK`. Seen once in two Aether runs at the Light/Dark switch.
+
 - **Generic visual clicks look like repeats (blocks the Aether test).** On
   the screenshot path every click has the same label ("Click the control the
   milestone needs next"), and the per-option question's false criterion says
@@ -86,6 +98,18 @@ synthetic fixtures alone would overfit.
 
 Newest first. Each records what was decided, why, and the evidence.
 
+- **2026-11-15: Small click targets are re-located on a native crop.** At
+  full-frame scale Jev's box for Aether's Dark/Light switch straddled both
+  segments and every click hit Dark; a 400 px crop put it on Light three times
+  out of three. Aimed by `REFINE_BELOW` and `REFINE_CROP`.
+- **2026-11-15: `done` sees a crop of the last action.** The selected segment
+  of a small switch is invisible after downscaling; with a native crop around
+  the last click, `done` went from 0.43–0.55 to 0.78–0.85 (3 trials each). The
+  crop goes only into `done`; per-option questions see the full frame, because
+  a cut-off region made scrolling look like the right next step.
+- **2026-11-15: The private cursor is hidden.** The pointer covered the Light
+  label in each captured frame; the private compositor sets
+  `cursor:invisible`.
 - **2026-11-15: Isolated sessions get a private, empty HOME.** Aether's Apply
   and Live write theme files under `$HOME` and run Omarchy scripts; with the
   real HOME a stray click in a test could re-theme the user's desktop. Every
