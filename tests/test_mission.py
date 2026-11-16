@@ -20,6 +20,11 @@ Values: {"Workspace": "atlas"}
 '''
 
 
+def test_launch_accepts_a_terminal_running_a_program():
+    parsed = mission.parse('App: foot\nLaunch: ["foot", "nvim", "--clean"]\n1. Open.\n   Expect: Open.')
+    assert parsed.launch == ["foot", "nvim", "--clean"]
+
+
 def test_parse_markdown():
     result = mission.parse(TEXT)
     assert result.app == "fixture"
@@ -36,7 +41,7 @@ def test_parse_markdown():
 @pytest.mark.parametrize("text", [
     "", "1. Do it\nExpect: done", "App: fixture\n2. Do it\nExpect: done",
     "App: fixture\n1. Do it", "App: fixture\nBogus: value\n1. Go\nExpect: done",
-    'App: fixture\nLaunch: ["bash", "-c", "echo hi"]\n1. Go\nExpect: done',
+    'App: fixture\nLaunch: "foot nvim"\n1. Go\nExpect: done',
     'App: fixture\nValues: {"bad": {}}\n1. Go\nExpect: done',
     'App: fixture\n1. Go\nExpect: done\nRecord: a\nRecord: b',
     'App: fixture\n1. Go\nExpect: done\nPress: rm -rf',

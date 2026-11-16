@@ -4,14 +4,11 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from .assertions import validate
 from .errors import ToolError
 
-SHELLS = {"sh", "bash", "zsh", "fish", "dash", "env", "sudo", "doas",
-          "wezterm", "tmux", "foot", "alacritty", "kitty", "ghostty"}
 KEY = re.compile(r"[A-Za-z0-9_]+(\+[A-Za-z0-9_]+)*")
 
 
@@ -92,8 +89,6 @@ def parse(text: Any) -> Mission:
     if (not isinstance(launch, list) or len(launch) > 64
             or any(not isinstance(v, str) or not v or "\0" in v for v in launch)):
         raise _fail("Launch must be a JSON argv array of nonempty strings")
-    if launch and (Path(launch[0]).name in SHELLS or "-c" in launch):
-        raise _fail("Launch takes a GUI app argv; shells and terminals are not accepted")
     if (not isinstance(values, dict) or len(values) > 32
             or any(not isinstance(v, (str, int, float, bool)) for v in values.values())):
         raise _fail("Values must be a JSON object of at most 32 scalar input literals")

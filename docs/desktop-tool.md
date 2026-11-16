@@ -31,7 +31,7 @@ Call `desktop({op: "run", mission})`.
 | --- | --- |
 | `App:` | Required. Window class or title naming exactly one window. |
 | `Purpose:` | Report title. |
-| `Launch:` | JSON argv of a GUI app the run starts and closes. Shells and terminals are rejected. |
+| `Launch:` | JSON argv of the app the run starts and closes, run without a shell. A terminal running a program works: `["foot", "nvim", "--clean"]`. |
 | `Values:` | JSON object of exact inputs. A key equal to a field's accessible name targets that field. |
 | `1. …` | Milestones, numbered from 1, up to 50. |
 | `Expect:` | Outcome the agent judges from the returned frame. Repeatable. |

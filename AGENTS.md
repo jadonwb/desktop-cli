@@ -7,7 +7,8 @@
   commands. Exact inputs come from the mission (`Values:`, quoted literals,
   `Press:`).
 - Decision thresholds live only in `src/desktop_mcp/decide.py`.
-- Never add shell execution. `Launch:` and `launch` take an argv list.
+- Never run commands through a shell. `Launch:` and `launch` take an argv list;
+  a terminal running a program is a valid app under test.
 - Errors are `{"ok": false, "reason": "...", "message": "..."}`.
 - When a feature is removed, remove it completely: code, tests, docs, scripts.
   No "X was removed" notes, rejection shims or tests that assert absence.
