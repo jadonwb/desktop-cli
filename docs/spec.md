@@ -74,6 +74,11 @@ repeated to measure reliability, not to tune against.
      small save icon, and complete the app's own Save File dialog.
      `scripts/eval.py omawrite`.
 
+7. **Held-out app, never used while tuning:** zenity, third-party GTK3 with
+   real accessibility. `zenity --scale` exposes a slider, so the value is set
+   exactly and confirmed by code (`scripts/eval.py zenity`, 1 action, 1 Jev
+   call). It guards against tuning everything to the apps above.
+
 ## Measures
 
 - Pass rate per scenario over repeated isolated runs.

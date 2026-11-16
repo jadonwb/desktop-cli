@@ -62,6 +62,9 @@ kind of heuristic to be wrong about.
 3. **Hold out one app** that none of this work has used, and add it as an
    acceptance scenario before changing any threshold. Without it, "it passes"
    keeps meaning "it passes on the apps we tuned on".
+   *Done 2026-11-16: zenity, third-party GTK3. Its accessible slider is set to
+   exactly 73 in one action and confirmed by code, which is the precise path
+   Aether's visual-only slider cannot offer.*
 4. **Calibrate the four thresholds** from recorded decisions once (3) exists:
    each saved decision has a probability and a known outcome, so the separating
    threshold is readable rather than guessed.

@@ -157,6 +157,17 @@ Launch: ["omawrite"]
    Press: Return
    Expect: The dialog closes and the document is saved.
 '''
+    if '--zenity' in sys.argv:
+        # Held-out app: third-party GTK3 with real accessibility, never used while
+        # tuning. An accessible slider means the value can be set exactly.
+        mission = '''App: zenity
+Purpose: Set an accessible slider to an exact value and confirm
+Launch: ["zenity", "--scale", "--text=Set the level", "--value=0", "--print-partial"]
+Values: {"Level": 73}
+1. Set the slider to Level.
+   Assert: {"target":{"role":"slider"},"property":"value","equals":73}
+   Expect: The slider handle sits near three quarters and the value label reads 73.
+'''
     (output / "mission.md").write_text(mission)
     session_keys = {'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS',
                     'HYPRLAND_INSTANCE_SIGNATURE', 'WAYLAND_DISPLAY', 'XDG_CONFIG_HOME',
@@ -210,6 +221,12 @@ Launch: ["omawrite"]
             for check in data['verification']['agent_checks']:
                 assert check['status'] == 'pending'
                 assert Path(check['evidence']['screenshot']).is_file()
+            if '--zenity' in sys.argv:
+                check = data['verification']['measurements'][0]
+                assert check['status'] == 'passed', check
+                assert check['observed'] == 73, check
+                print('PASS: accessible slider set to exactly 73, confirmed by code')
+                return
             if '--omawrite' in sys.argv or '--omacalc' in sys.argv or '--aether' in sys.argv:
                 print('PASS: mission completed; inspect the frames for the result')
                 return
