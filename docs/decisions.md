@@ -56,6 +56,11 @@ Newest first. Each records what was decided, why, and the evidence.
   fixture, smooth scrolling off gives a one-frame jump (33 ms); smooth scrolling
   on gives +100…+400 ms with a 33 ms stall and the result readable at +233 ms.
   Cost: 36 frames per action decoded, ~10 Jev calls per action.
+- **2026-11-16: zenity is the held-out app.** Third-party GTK3, never used
+  while tuning. `zenity --scale` exposes a slider through accessibility, so
+  "set the level to 73" is one `set_value` action, one Jev call, 1.7 s, and the
+  Assert confirms 73.0. It makes the slider split explicit: exact where
+  accessibility exists, unsolved where it does not.
 - **2026-11-16: The drag retry was removed.** It acted above `DRAG_AT` 0.4
   when a drag had not finished. It fired four times in 250 recorded runs, moved
   the knob backwards each time, and never completed a milestone, so it was one
