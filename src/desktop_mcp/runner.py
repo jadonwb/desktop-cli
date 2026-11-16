@@ -24,8 +24,8 @@ from . import ops, timeline, visual
 from .assertions import describe, evaluate
 from .backends import atspi, hyprland, jev, wayland_input
 from .context import pane_context
-from .decide import (DONE_AT, REFINE_CROP, REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide,
-                     needs_refinement, refine_request, refined_box, request)
+from .decide import (REFINE_CROP, REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide,
+                     needs_refinement, refine_request, refined_box, request, thresholds)
 from .errors import ToolError
 from .evidence import Bundle, Recording
 from .isolation import check_boundary
@@ -183,7 +183,7 @@ class Run:
                 "run_id": self.id, "status": self.status, "ok": self.status == "completed",
                 "purpose": self.mission.purpose, "milestone": self.index + 1, "milestones": self.results,
                 "actions": self.actions, "decisions": self.bundle.decisions, "elapsed_ms": self.bundle.ms(),
-                "failure": self.failure, "evidence": str(self.bundle.path),
+                "failure": self.failure, "evidence": str(self.bundle.path), "thresholds": thresholds(),
                 "verification": self.verification()}, default=str))
 
     # Desktop access
@@ -544,7 +544,7 @@ class Run:
             return index, float(answers["visible"]["noul"]) if _valid(answers) else 0.0
         with ThreadPoolExecutor(max_workers=6) as pool:
             found = dict(pool.map(lambda pair: ask(*pair), ((i, clip["frames"][i]) for i in span)))
-        record["visible"] = timeline.visible_from(clip["frames"], found, DONE_AT)
+        record["visible"] = timeline.visible_from(clip["frames"], found, thresholds()["done_at"])
         record["visible_ms"] = record["visible"]["visible_ms"]
         self.bundle.event("transition", **{k: v for k, v in record.items() if k != "sheet"})
         return record

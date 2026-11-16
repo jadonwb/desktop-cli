@@ -9,9 +9,14 @@ from __future__ import annotations
 
 import math
 import uuid
+
+from . import config
 from dataclasses import dataclass, field
 from typing import Any
 
+# Defaults for the four model thresholds. The effective values come from config
+# (env DESKTOP_MCP_*_AT or ~/.config/desktop-mcp/config.json) so calibration is a
+# settings change, and every run records which numbers decided its actions.
 DONE_AT = 0.7      # `done` probability that completes a milestone
 ACT_AT = 0.7       # an option's probability of carrying out the milestone, required to act
 VISIBLE_AT = 0.7   # target presence required for image-grounded input
@@ -48,6 +53,12 @@ class Decision:
     target: dict[str, float] | None = None
     destination: dict[str, float] | None = None
     anchor: str = "center"
+
+
+def thresholds() -> dict[str, float]:
+    """The effective model thresholds for this process."""
+    return {"done_at": float(config.get("done_at")), "act_at": float(config.get("act_at")),
+            "visible_at": float(config.get("visible_at")), "anchor_at": float(config.get("anchor_at"))}
 
 
 def option_ids(offered: list[Option]) -> dict[str, Option]:
@@ -187,7 +198,7 @@ def refine_request(instruction: str, target_hint: str | None, crop: str) -> tupl
 
 def refined_box(answers: dict, key: str = "box") -> dict[str, float] | None:
     """The box within the crop, or None when the closer look can't find the target."""
-    return _box(answers, key) if _p(answers, "visible") >= VISIBLE_AT else None
+    return _box(answers, key) if _p(answers, "visible") >= thresholds()["visible_at"] else None
 
 
 def _p(answers: dict, key: str) -> float:
@@ -212,14 +223,15 @@ def _box(answers: dict, key: str) -> dict[str, float] | None:
 
 
 def decide(answers: dict[str, Any], offered: list[Option]) -> Decision:
-    """done → done; else the best option at ACT_AT acts, accessible before visual;
+    """done → done; else the best option at `act_at` acts, accessible before visual;
     else pause, because no action clearly carries out the milestone."""
+    limits = thresholds()
     done = _p(answers, "done")
-    if done >= DONE_AT:
+    if done >= limits["done_at"]:
         return Decision("done", done=done)
     scored = [(_p(answers, key), not option.visual, -i, option)
               for i, (key, option) in enumerate(option_ids(offered).items())]
-    ready = [entry for entry in scored if entry[0] >= ACT_AT]
+    ready = [entry for entry in scored if entry[0] >= limits["act_at"]]
     if not ready:
         best = max(scored, key=lambda entry: entry[0], default=None)
         return Decision("pause", best[3] if best else None, "uncertain", done, best[0] if best else 0.0)
@@ -231,21 +243,22 @@ def decide(answers: dict[str, Any], offered: list[Option]) -> Decision:
 def _ground(decision: Decision, answers: dict[str, Any]) -> Decision:
     """Add the screen position an image-grounded action needs, or pause if absent."""
     option, done, chosen = decision.option, decision.done, decision.chosen
+    limits = thresholds()
     if not option.visual:
         return decision
     # Scrolling needs the content area, not the control a click would hit.
     kind = "scroll" if option.payload["action"] == "scroll" else "target"
     decision.target = _box(answers, f"{kind}_box")
-    if _p(answers, f"{kind}_visible") < VISIBLE_AT or decision.target is None:
+    if _p(answers, f"{kind}_visible") < limits["visible_at"] or decision.target is None:
         return Decision("pause", option, "target_not_found", done, chosen)
     if option.payload["action"] == "drag":
         decision.destination = _box(answers, "destination_box")
-        if _p(answers, "destination_visible") < VISIBLE_AT or decision.destination is None:
+        if _p(answers, "destination_visible") < limits["visible_at"] or decision.destination is None:
             return Decision("pause", option, "target_not_found", done, chosen)
         anchor = answers.get("destination_anchor") or {}
         choice = anchor.get("choice")
         confidence = (anchor.get("probabilities") or {}).get(choice, 0)
-        if choice not in ANCHORS or not _probability(confidence) or confidence < ANCHOR_AT:
+        if choice not in ANCHORS or not _probability(confidence) or confidence < limits["anchor_at"]:
             return Decision("pause", option, "uncertain", done, chosen)
         decision.anchor = choice
     return decision

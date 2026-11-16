@@ -133,6 +133,13 @@ Errors return `{ok: false, reason, message}`. Common reasons: `invalid_request`,
 `uncertain`, `stalled`, `target_not_found`, `user_interrupted`, `timeout`,
 `action_budget`, `recording_failed`, `backend_unavailable`.
 
+## Tuning
+
+The four decision thresholds (`done_at`, `act_at`, `visible_at`, `anchor_at` in
+`~/.config/desktop-mcp/config.json`, or `DESKTOP_MCP_DONE_AT` and friends) default
+to TypeSafe's suggested values. They apply to every mission; each run records the
+effective values in `run.json`. See `docs/decisions.md` before changing them.
+
 ## Credentials
 
 Set `TYPESAFE_API_KEY` or `TYPESAFE_API_KEY_COMMAND` (argv, run without a shell)

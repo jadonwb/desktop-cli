@@ -119,3 +119,25 @@ def test_detail_crop_is_offered_after_an_image_grounded_action():
     assert all(ref not in str(q) for k, q in questions.items() if k != "done")
     _, _, images = d.request("Select Light.", None, {}, [VISUAL], [], {}, None, None, None, "/crop.png")
     assert "/crop.png" not in images.values()
+
+
+def test_thresholds_can_be_configured(monkeypatch):
+    from desktop_mcp import config
+
+    def set_bar(value):
+        if value is None:
+            monkeypatch.delenv("DESKTOP_MCP_DONE_AT", raising=False)
+        else:
+            monkeypatch.setenv("DESKTOP_MCP_DONE_AT", value)
+        config.settings.cache_clear()      # settings are cached for the process
+
+    set_bar(None)
+    assert d.thresholds()["done_at"] == 0.7
+    set_bar("0.85")
+    assert d.thresholds()["done_at"] == 0.85
+    # 0.8 is done at the default 0.7 but not at a raised bar.
+    set_bar(None)
+    assert d.decide({"done": {"noul": .8}}, [SEMANTIC]).kind == "done"
+    set_bar("0.9")
+    assert d.decide({"done": {"noul": .8}}, [SEMANTIC]).kind != "done"
+    set_bar(None)

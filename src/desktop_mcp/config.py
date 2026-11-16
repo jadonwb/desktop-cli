@@ -33,6 +33,11 @@ DEFAULTS: dict[str, Any] = {
     "typesafe_model": "jev-1.14.0",
     "jev_min_confidence": 0.55,
     "jev_timeout_s": 20.0,
+    # Model thresholds; see docs/decisions.md. Calibrate before changing these.
+    "done_at": 0.7,
+    "act_at": 0.7,
+    "visible_at": 0.7,
+    "anchor_at": 0.5,
 }
 
 ENV_KEYS = {
@@ -42,6 +47,10 @@ ENV_KEYS = {
     "TYPESAFE_BASE_URL": "typesafe_base_url",
     "TYPESAFE_MODEL": "typesafe_model",
     "DESKTOP_MCP_JEV_MIN_CONFIDENCE": "jev_min_confidence",
+    "DESKTOP_MCP_DONE_AT": "done_at",
+    "DESKTOP_MCP_ACT_AT": "act_at",
+    "DESKTOP_MCP_VISIBLE_AT": "visible_at",
+    "DESKTOP_MCP_ANCHOR_AT": "anchor_at",
 }
 
 

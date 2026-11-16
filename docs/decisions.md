@@ -10,6 +10,10 @@ Every change is recorded with its evidence at the end of this file.
 
 ## Model thresholds (`src/desktop_mcp/decide.py`)
 
+The effective values come from configuration (`DESKTOP_MCP_DONE_AT` and friends,
+or `~/.config/desktop-mcp/config.json`), and every run records them in
+`run.json` so the evidence shows which numbers decided its actions.
+
 | Name | Value | Basis | What would change it |
 | --- | --- | --- | --- |
 | `DONE_AT` | 0.7 | TypeSafe's suggested Noul threshold | recorded decisions labelled by outcome |
@@ -20,6 +24,13 @@ Every change is recorded with its evidence at the end of this file.
 All four are defaults today. `scripts/replay.py` turns recorded decisions into a
 labelled set (probability + what the run actually did), so calibration is a data
 task, not a judgement call.
+
+**Not per app.** A profile keyed by window class would be invisible,
+untestable and would drift, and TypeSafe's guidance treats thresholds fitted to
+particular cases as a warning sign. When an app seems to need a different bar,
+the usual cause is the state or the question: a missing `Target:`, a milestone
+that should be split, or an ambiguous label. The legitimate per-app concern is
+risk, and that belongs in the mission as an explicit confirm step.
 
 ## Heuristics
 
