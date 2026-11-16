@@ -16,6 +16,8 @@ DONE_AT = 0.7      # `done` probability that completes a milestone
 ACT_AT = 0.7       # an option's probability of carrying out the milestone, required to act
 VISIBLE_AT = 0.7   # target presence required for image-grounded input
 ANCHOR_AT = 0.5    # top drag-anchor probability required to release there
+DRAG_AT = 0.4      # a drag that has not finished may continue above this probability
+DRAG_TRIES = 3     # drags of one slider in a milestone before it pauses
 REFINE_BELOW = 0.1 # click targets narrower or shorter than this fraction get a closer look
 REFINE_CROP = 400  # side of the native-resolution crop used for that closer look, in pixels
 # The runner stalls when the same option at the same place is chosen more than
@@ -164,12 +166,13 @@ def request(instruction: str, target_hint: str | None, observation: dict[str, An
 
 
 def needs_refinement(decision: Decision) -> bool:
-    """Small click targets sit next to other small controls (a Dark/Light toggle);
-    the full-frame box can straddle both, so they get a second, closer box."""
+    """Small image-grounded click targets get a second, higher-resolution look:
+    they can sit against another control (a Dark/Light switch)."""
     box = decision.target
-    return (decision.option is not None and decision.option.visual and box is not None
-            and decision.option.payload["action"] not in ("scroll", "drag")
-            and min(box["right"] - box["left"], box["bottom"] - box["top"]) < REFINE_BELOW)
+    if decision.option is None or not decision.option.visual or box is None:
+        return False
+    action = decision.option.payload["action"]
+    return action != "scroll" and min(box["right"] - box["left"], box["bottom"] - box["top"]) < REFINE_BELOW
 
 
 def refine_request(instruction: str, target_hint: str | None, crop: str) -> tuple[dict, dict, dict[str, str]]:
@@ -184,9 +187,9 @@ def refine_request(instruction: str, target_hint: str | None, crop: str) -> tupl
     return {"milestone": instruction, "detail": ref}, questions, {ref: crop}
 
 
-def refined_box(answers: dict) -> dict[str, float] | None:
+def refined_box(answers: dict, key: str = "box") -> dict[str, float] | None:
     """The box within the crop, or None when the closer look can't find the target."""
-    return _box(answers, "box") if _p(answers, "visible") >= VISIBLE_AT else None
+    return _box(answers, key) if _p(answers, "visible") >= VISIBLE_AT else None
 
 
 def _p(answers: dict, key: str) -> float:
@@ -210,7 +213,7 @@ def _box(answers: dict, key: str) -> dict[str, float] | None:
     return {"left": left, "top": top, "right": right, "bottom": bottom}
 
 
-def decide(answers: dict[str, Any], offered: list[Option]) -> Decision:
+def decide(answers: dict[str, Any], offered: list[Option], *, again: str | None = None) -> Decision:
     """done → done; else the best option at ACT_AT acts, accessible before visual;
     else pause, because no action clearly carries out the milestone."""
     done = _p(answers, "done")
@@ -219,26 +222,39 @@ def decide(answers: dict[str, Any], offered: list[Option]) -> Decision:
     scored = [(_p(answers, key), not option.visual, -i, option)
               for i, (key, option) in enumerate(option_ids(offered).items())]
     ready = [entry for entry in scored if entry[0] >= ACT_AT]
+    if not ready and again:
+        # A drag often lands short (Jev's box for a track is a few percent wide);
+        # carrying on toward the same control is right while it is still plausible.
+        repeat = [entry for entry in scored if entry[3].key == again and entry[0] >= DRAG_AT]
+        if repeat:
+            best = max(repeat, key=lambda entry: entry[0])
+            return _ground(Decision("act", best[3], "continue", done=done, chosen=best[0]), answers)
     if not ready:
         best = max(scored, key=lambda entry: entry[0], default=None)
         return Decision("pause", best[3] if best else None, "uncertain", done, best[0] if best else 0.0)
     # Accessible controls first: their effect is factual and needs no grounding.
     chosen, _, _, option = max(ready, key=lambda entry: (entry[1], entry[0], entry[2]))
-    decision = Decision("act", option, done=done, chosen=chosen)
-    if option.visual:
-        # Scrolling needs the content area, not the control a click would hit.
-        kind = "scroll" if option.payload["action"] == "scroll" else "target"
-        decision.target = _box(answers, f"{kind}_box")
-        if _p(answers, f"{kind}_visible") < VISIBLE_AT or decision.target is None:
+    return _ground(Decision("act", option, done=done, chosen=chosen), answers)
+
+
+def _ground(decision: Decision, answers: dict[str, Any]) -> Decision:
+    """Add the screen position an image-grounded action needs, or pause if absent."""
+    option, done, chosen = decision.option, decision.done, decision.chosen
+    if not option.visual:
+        return decision
+    # Scrolling needs the content area, not the control a click would hit.
+    kind = "scroll" if option.payload["action"] == "scroll" else "target"
+    decision.target = _box(answers, f"{kind}_box")
+    if _p(answers, f"{kind}_visible") < VISIBLE_AT or decision.target is None:
+        return Decision("pause", option, "target_not_found", done, chosen)
+    if option.payload["action"] == "drag":
+        decision.destination = _box(answers, "destination_box")
+        if _p(answers, "destination_visible") < VISIBLE_AT or decision.destination is None:
             return Decision("pause", option, "target_not_found", done, chosen)
-        if option.payload["action"] == "drag":
-            decision.destination = _box(answers, "destination_box")
-            if _p(answers, "destination_visible") < VISIBLE_AT or decision.destination is None:
-                return Decision("pause", option, "target_not_found", done, chosen)
-            anchor = answers.get("destination_anchor") or {}
-            choice = anchor.get("choice")
-            confidence = (anchor.get("probabilities") or {}).get(choice, 0)
-            if choice not in ANCHORS or not _probability(confidence) or confidence < ANCHOR_AT:
-                return Decision("pause", option, "uncertain", done, chosen)
-            decision.anchor = choice
+        anchor = answers.get("destination_anchor") or {}
+        choice = anchor.get("choice")
+        confidence = (anchor.get("probabilities") or {}).get(choice, 0)
+        if choice not in ANCHORS or not _probability(confidence) or confidence < ANCHOR_AT:
+            return Decision("pause", option, "uncertain", done, chosen)
+        decision.anchor = choice
     return decision

@@ -43,7 +43,7 @@ def options(instruction: str, values: dict[str, Any], hint: str | None) -> list[
     if "hover" in wanted:
         result.append(Option("visual_hover", f"Hover over {target}", {"action": "hover"}))
     if "drag" in wanted:
-        result.append(Option("visual_drag", "Drag the requested control to its destination", {"action": "drag"}))
+        result.append(Option("visual_drag", f"Drag {target} to its destination", {"action": "drag"}))
     for direction in ("down", "up", "right", "left"):
         result.append(Option(f"visual_scroll_{direction}", f"Scroll {direction} over the content the milestone needs",
                              {"action": "scroll", "direction": direction, "amount": 3}))

@@ -23,7 +23,7 @@ from . import ops, visual
 from .assertions import describe, evaluate
 from .backends import atspi, hyprland, jev, wayland_input
 from .context import pane_context
-from .decide import (REFINE_CROP, REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide,
+from .decide import (DRAG_TRIES, REFINE_CROP, REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide,
                      needs_refinement, refine_request, refined_box, request)
 from .errors import ToolError
 from .evidence import Bundle, Recording
@@ -188,11 +188,20 @@ class Run:
         if input_action and self.actions >= self.max_actions:
             raise ToolError("action_budget", "mission action budget exhausted")
         active = hyprland.active() or {}
-        if (active.get("address"), active.get("pid")) != (self.window.get("address"), self.window.get("pid")):
-            raise ToolError("user_interrupted", "focus left the target window; resume to continue")
+        # A dialog the app opens for itself is the same process; anything else is the user.
+        if active.get("pid") != self.window.get("pid"):
+            raise ToolError("user_interrupted", "focus left the target application; resume to continue")
 
     def observe(self) -> dict[str, Any]:
-        """The target window's visible accessible controls, or a tree_error."""
+        """The target window's visible accessible controls, or a tree_error.
+
+        When the app raises its own dialog, the run follows it and returns to the
+        main window when it closes.
+        """
+        active = hyprland.active() or {}
+        if active.get("pid") == self.window.get("pid") and active.get("address") != self.window.get("address"):
+            self.window = hyprland.match_window(active["address"])
+            self.bundle.event("follow_window", title=self.window.get("title"))
         state = ops.observe({"app": self.app, "include": ["tree"], "max_nodes": 300,
                              "max_depth": 14, "rich_tree": True})
         current = hyprland.match_window(self.window["address"])
@@ -290,6 +299,7 @@ class Run:
             result["inputs_done"] += 1
         last, streak = None, 0
         last_target = None  # frame box of the last image-grounded action in this milestone
+        last_drag, drags = None, 0
         start_image = None
         blocked: set[str] = set()
         use_images = self.images == "always"
@@ -318,7 +328,8 @@ class Run:
             if image and last_target:
                 detail = str(self.bundle.path / "decisions" / f"detail-{self.bundle.decisions + 1:03d}.png")
                 visual.crop(image, last_target, REFINE_CROP, detail)
-            decision = self.ask(milestone, selected["observation"], offered, recent, image, start_image, detail)
+            decision = self.ask(milestone, selected["observation"], offered, recent, image, start_image,
+                                detail, again=last_drag if drags < DRAG_TRIES else None)
             if decision.kind == "act" and needs_refinement(decision):
                 decision = self.refine(milestone, image, decision)
             if decision.kind == "done":
@@ -345,6 +356,8 @@ class Run:
                 self.deliver(decision.option, decision, state, history, result)
                 if decision.option.visual and decision.option.payload["action"] != "scroll":
                     last_target = decision.target
+                if decision.option.payload["action"] == "drag":
+                    last_drag, drags = decision.option.key, drags + 1
             except ToolError as exc:
                 if decision.option.node and self.images != "never" and exc.reason in (
                         "action_not_supported", "target_not_found"):
@@ -356,7 +369,7 @@ class Run:
         raise ToolError("stalled", f"milestone exceeded {STEPS_PER_MILESTONE} steps")
 
     def refine(self, milestone: Milestone, image: str, decision: Decision) -> Decision:
-        """Re-locate a small click target on a native-resolution crop around it."""
+        """Re-locate a small click target, or a slider's track, at higher resolution."""
         path = str(self.bundle.path / "decisions" / f"refine-{self.bundle.decisions + 1:03d}.png")
         region = visual.crop(image, decision.target, REFINE_CROP, path)
         state, questions, images = refine_request(milestone.instruction, milestone.target, path)
@@ -369,13 +382,15 @@ class Run:
                           region=region, elapsed_ms=round((time.monotonic() - started) * 1000))
         # The crop is an improvement attempt, not a gate: if it can't find the
         # target, the full-frame box (already presence-checked) still stands.
-        if inner is not None:
-            decision.target = visual.uncrop(inner, region, image)
+        if inner is None:
+            return decision
+        found = visual.uncrop(inner, region, image)
+        decision.target = found
         return decision
 
     def ask(self, milestone: Milestone, observation: dict, offered: list[Option],
             recent: list[dict], image: str | None, start_image: str | None = None,
-            detail: str | None = None) -> Decision:
+            detail: str | None = None, again: str | None = None) -> Decision:
         expected = milestone.expectations + [describe(spec) for spec in milestone.assertions]
         state, questions, images = request(milestone.instruction, milestone.target, observation,
                                            offered, recent, self.mission.values, image, expected,
@@ -385,7 +400,7 @@ class Run:
         response = jev.decide(state, questions, images=images)
         self.bundle.decisions += 1
         answers = response.get("answers") or {}
-        decision = decide(answers, offered)
+        decision = decide(answers, offered, again=again)
         self.bundle.event("decision", state=state, questions=questions, images=images, answers=answers,
                           offered={o.key: o.label for o in offered}, elapsed_ms=round((time.monotonic() - started) * 1000),
                           outcome=decision.kind, option=decision.option.key if decision.option else None,

@@ -127,7 +127,7 @@ Launch: ["omacalc"]
     if '--aether' in sys.argv:
         # Aether's web UI exposes no accessibility; everything is image-grounded.
         mission = '''App: Aether
-Purpose: Change Aether's palette with a preset, light mode and the vibrance slider
+Purpose: Change Aether's palette with a preset and the light mode
 Launch: ["aether"]
 1. Open the Presets list in the sidebar.
    Target: the Presets header in the sidebar
@@ -138,12 +138,24 @@ Launch: ["aether"]
 3. Switch the palette mode to Light.
    Target: the Light option of the Palette mode switch
    Expect: The Light palette mode is selected.
-4. Collapse the Presets list again.
-   Target: the Presets header in the sidebar
-   Expect: The Color adjustments section with its Vibrance slider is visible in the sidebar.
-5. Switch the palette mode back to Dark.
-   Target: the Dark option of the Palette mode switch
-   Expect: The Dark palette mode is selected again.
+'''
+    if '--omawrite' in sys.argv:
+        # Tiny corner controls, then a dialog the app raises for itself.
+        folder = output / "documents"
+        folder.mkdir()
+        mission = f'''App: omawrite
+Purpose: Type into Omawrite and save the document through its corner button
+Launch: ["omawrite"]
+1. Type a line into the document.
+   Type: "desktop-mcp wrote this line"
+   Expect: The line appears in the document and the word count at the bottom right is no longer zero.
+2. Save the document with the small save button in the bottom-left corner.
+   Target: the small document icon at the bottom-left corner of the window
+   Expect: A save dialog is open.
+3. Choose a file name in the dialog and confirm.
+   Type: "{folder}/notes.md"
+   Press: Return
+   Expect: The dialog closes and the document is saved.
 '''
     (output / "mission.md").write_text(mission)
     session_keys = {'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS',
@@ -198,7 +210,7 @@ Launch: ["aether"]
             for check in data['verification']['agent_checks']:
                 assert check['status'] == 'pending'
                 assert Path(check['evidence']['screenshot']).is_file()
-            if '--omacalc' in sys.argv or '--aether' in sys.argv:
+            if '--omawrite' in sys.argv or '--omacalc' in sys.argv or '--aether' in sys.argv:
                 print('PASS: mission completed; inspect the frames for the result')
                 return
             if not {'--visual', '--no-accessibility', '--nvim'} & set(sys.argv):

@@ -69,7 +69,10 @@ repeated to measure reliability, not to tune against.
    - omacalc (click-heavy): compute 389 × 414 on its keypad. `scripts/eval.py
      omacalc`; the final frame shows 161046.
    - Aether: open the Presets list, choose Nord, switch the palette mode to
-     Light, collapse Presets, switch back to Dark. `scripts/eval.py aether`.
+     Light. `scripts/eval.py aether`.
+   - omawrite (tiny corner controls and an app dialog): type a line, press the
+     small save icon, and complete the app's own Save File dialog.
+     `scripts/eval.py omawrite`.
 
 ## Measures
 

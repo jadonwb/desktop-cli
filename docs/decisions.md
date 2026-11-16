@@ -64,6 +64,15 @@ synthetic fixtures alone would overfit.
 
 ## Open issues
 
+- **Slider precision is not solved, only retried.** A drag is re-attempted from
+  the freshly located knob up to `DRAG_TRIES` times at `DRAG_AT` (`continue` in
+  `decide`), which is app-agnostic and bounded. But Jev's release box is the
+  knob's own box, so "center" of it barely moves: three Aether retries moved the
+  Vibrance knob 167 → 161 → 152, backwards. A pixel-measured track was tried and
+  withdrawn: on Aether the row contained a full-width line whose knob position
+  did not match the displayed value, so the geometry was a guess. Sliders need a
+  model of the widget that isn't app-specific (e.g. arrow-key stepping, or a
+  readout the tool can verify), and until then no slider assertion is claimed.
 - **Thin sliders can't be dragged to an end.** Jev's box for Aether's Vibrance
   track lands within a few percent of the true track, and a drag from the knob
   to the box edge moved the value from 0 to 40, not its maximum. Full-frame and
@@ -98,7 +107,12 @@ synthetic fixtures alone would overfit.
 
 Newest first. Each records what was decided, why, and the evidence.
 
-- **2026-11-15: Small click targets are re-located on a native crop.** At
+- **2026-11-16: A run follows its own app's dialogs.** omawrite raises a Save
+  File window; the guard now compares the process, not the window address, and
+  `observe` follows the focused window when it belongs to the same process,
+  logging `follow_window` so the evidence shows the switch. omawrite: 2/2, 5
+  actions, its Save button reachable through accessibility.
+- **2026-11-16: Small click targets are re-located on a native crop.** At
   full-frame scale Jev's box for Aether's Dark/Light switch straddled both
   segments and every click hit Dark; a 400 px crop put it on Light three times
   out of three. Aimed by `REFINE_BELOW` and `REFINE_CROP`.
