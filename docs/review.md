@@ -68,3 +68,6 @@ kind of heuristic to be wrong about.
 4. **Calibrate the four thresholds** from recorded decisions once (3) exists:
    each saved decision has a probability and a known outcome, so the separating
    threshold is readable rather than guessed.
+   *Done 2026-11-16: `scripts/calibrate.py` over 261 runs puts `done` in
+   (0.58, 0.70] and an action in (0.26, 0.78]; both defaults are inside the
+   separable band, so nothing changed. `VISIBLE_AT` remains unmeasured.*

@@ -21,9 +21,26 @@ or `~/.config/desktop-mcp/config.json`), and every run records them in
 | `VISIBLE_AT` | 0.7 | TypeSafe's suggested Noul threshold | image-grounded candidates that failed presence |
 | `ANCHOR_AT` | 0.5 | top of a five-way choice | mis-released drags |
 
-All four are defaults today. `scripts/replay.py` turns recorded decisions into a
-labelled set (probability + what the run actually did), so calibration is a data
-task, not a judgement call.
+**Calibrated 2026-11-16** from 261 recorded runs (`scripts/calibrate.py`). A bar
+is defensible when every answer that led somewhere is above it and every answer
+that did not is below it:
+
+| Question | Accept / reject samples | Defensible bar | Current |
+| --- | --- | --- | --- |
+| `done` | 265 / 518 | > 0.58 and ≤ 0.70 | **0.70** — inside, at the cautious end |
+| an action | 399 / 29 | > 0.26 and ≤ 0.78 | **0.70** — inside, at the cautious end |
+
+The answers are strongly bimodal (`done` medians 0.97 accepted vs 0.03 rejected),
+so both bars sit on a wide empty band rather than a fitted edge. Lowering them to
+the midpoints (0.64 and 0.52) would act on weaker evidence; nothing in the corpus
+asks for that. Small samples pull the low ends: the `done` upper bound is one
+sample at 0.70, and the action rejects are 29 uncertain pauses.
+
+Alternatives were deliberately excluded as reject samples: in an action
+decision several options can be valid, so "not taken" does not mean "wrong".
+`ACT_AT` and `VISIBLE_AT` therefore rest on weaker evidence than `DONE_AT`, and
+`VISIBLE_AT` is not measured at all yet (image-grounded presence is only
+recorded as an answer, not as a labelled outcome).
 
 **Not per app.** A profile keyed by window class would be invisible,
 untestable and would drift, and TypeSafe's guidance treats thresholds fitted to
