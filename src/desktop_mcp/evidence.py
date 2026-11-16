@@ -101,6 +101,18 @@ def summary(report: dict[str, Any]) -> str:
                 lines.append(f"- {mark} Assert {check['expectation']}{observed}")
             else:
                 lines.append(f"- ? Expect: {check['expectation']} — review #{check['evidence']['frame']}")
+        for item in step.get("transitions", []):
+            motion = item.get("motion") or {}
+            if not motion.get("changed"):
+                text = "no visible change"
+            else:
+                text = (f"motion {motion['start_ms']:+d}…{motion['end_ms']:+d} ms "
+                        f"({motion['duration_ms']} ms)")
+                if motion.get("stalls"):
+                    text += "; stalls " + ", ".join(f"{s['duration_ms']} ms" for s in motion["stalls"])
+            if item.get("visible_ms") is not None:
+                text += f"; result visible from {item['visible_ms']:+d} ms"
+            lines.append(f"- Transition: {item['action']} — {text} (30 fps frames, action offset ±1 frame)")
         for recording in step.get("recordings", []):
             sheets = ", ".join(Path(s).name for s in recording.get("sheets", []))
             lines.append(f"- Recording {recording['label']}: {recording['path']} ({recording['status']}) {sheets}")
@@ -172,11 +184,15 @@ class Recording:
         self.item["status"] = "captured" if ok else "failed"
         return self.item
 
-    def sheets(self, actions: list[dict[str, Any]]) -> list[str]:
-        """Frames from 0.1s before to 0.5s after each action, one sheet per action.
+    def decode(self, actions: list[dict[str, Any]], *, fps: int = 30, before: float = 0.2,
+               after: float = 1.0) -> list[dict[str, Any]]:
+        """Decode frames around each action and build its frame sheet.
 
-        Video time is mapped to run time from the segment end and its duration,
-        so offsets are estimates within one or two frames.
+        Returns one entry per action: its label, the decoded frames (oldest
+        first, `ms` relative to the action) and the sheet path. Video time is
+        mapped to run time from the segment end and its duration, so the action
+        offset is an estimate of one or two frames; spacing between frames is
+        exact.
         """
         if self.item["status"] != "captured" or not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
             return []
@@ -190,17 +206,22 @@ class Recording:
         moments = [(a["summary"], (a["t_ms"] - origin_ms) / 1000) for a in actions[-8:]] or [("segment", 0.0)]
         folder = self.path.parent / f"{self.path.stem}-frames"
         folder.mkdir(exist_ok=True)
-        sheets = []
-        for i, (label, offset) in enumerate(moments, 1):
-            start = max(0.0, offset - 0.1)
-            pattern = folder / f"action-{i:02d}-%02d.png"
-            subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", str(self.path), "-vf", "fps=10",
-                            "-frames:v", "7", "-y", str(pattern)], stdin=subprocess.DEVNULL,
-                           capture_output=True, timeout=30)
-            frames = sorted(folder.glob(f"action-{i:02d}-*.png"))
-            if frames:
-                sheet = folder / f"action-{i:02d}.png"
-                make_sheet([(str(f), f"{label[:40]} {start - offset + n / 10:+.1f}s") for n, f in enumerate(frames)], sheet)
-                sheets.append(str(sheet))
-        self.item["sheets"] = sheets
-        return sheets
+        clips = []
+        for index, (label, offset) in enumerate(moments, 1):
+            start = max(0.0, offset - before)
+            count = max(2, int((before + after) * fps))
+            pattern = folder / f"action-{index:02d}-%03d.png"
+            subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", str(self.path),
+                            "-vf", f"fps={fps}", "-frames:v", str(count), "-y", str(pattern)],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            paths = sorted(folder.glob(f"action-{index:02d}-*.png"))
+            if len(paths) < 2:
+                continue
+            frames = [{"path": str(path), "ms": round((start - offset) * 1000 + n * 1000 / fps)}
+                      for n, path in enumerate(paths)]
+            sheet = folder / f"action-{index:02d}.png"
+            shown = frames[::max(1, len(frames) // 7)][:8]
+            make_sheet([(f["path"], f"{label[:36]} {f['ms']:+d}ms") for f in shown], sheet)
+            clips.append({"label": label, "frames": frames, "sheet": str(sheet)})
+        self.item["sheets"] = [clip["sheet"] for clip in clips]
+        return clips

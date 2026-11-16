@@ -26,7 +26,7 @@ def test_change_start_end_and_stalls(tmp_path):
     result = timeline.motion(frames)
     assert result["changed"] is True
     assert (result["start_ms"], result["end_ms"]) == (66, 165)
-    assert result["duration_ms"] == 99
+    assert result["duration_ms"] == 132  # 66…165 plus the frame the last change occupies
     # the two unchanged pairs inside the moving span are one 66 ms hitch
     assert result["stalls"] == [{"start_ms": 99, "duration_ms": 66}]
     assert timeline.step_ms(frames) == 33

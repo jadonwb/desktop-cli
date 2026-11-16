@@ -15,15 +15,16 @@ import subprocess
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import ops, visual
+from . import ops, timeline, visual
 from .assertions import describe, evaluate
 from .backends import atspi, hyprland, jev, wayland_input
 from .context import pane_context
-from .decide import (DRAG_TRIES, REFINE_CROP, REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide,
+from .decide import (DONE_AT, DRAG_TRIES, REFINE_CROP, REPEAT_STREAK, SCROLL_STREAK, SPOT, Decision, Option, decide,
                      needs_refinement, refine_request, refined_box, request)
 from .errors import ToolError
 from .evidence import Bundle, Recording
@@ -65,6 +66,11 @@ class Lease:
 
     def __exit__(self, *_):
         self.release()
+
+
+def _valid(answers: dict[str, Any]) -> bool:
+    value = (answers.get("visible") or {}).get("noul")
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def fingerprint(value: Any) -> str:
@@ -506,7 +512,8 @@ class Run:
         recordings = []
         if self.recorder:
             item = self.recorder.stop()
-            self.recorder.sheets(result["actions"])
+            clips = self.recorder.decode(result["actions"]) if item["status"] == "captured" else []
+            result["transitions"] = [self.transition(clip, milestone) for clip in clips]
             self.recorder = None
             if item["status"] != "captured":
                 raise ToolError("recording_failed", "the requested recording produced no valid media")
@@ -517,6 +524,34 @@ class Run:
         with self.lock:
             result.update(status="completed", checks=checks, recordings=recordings,
                           execution={"method": method, "probability": probability})
+
+    def transition(self, clip: dict[str, Any], milestone: Milestone) -> dict[str, Any]:
+        """Code measures the motion; Jev says when the expected result is readable."""
+        motion = timeline.motion(clip["frames"])
+        record = {"action": clip["label"], "motion": motion, "visible_ms": None, "sheet": clip["sheet"]}
+        if not milestone.expectations or not motion or not motion["changed"]:
+            return record
+        # Only the frames in the moving span can settle when the result appeared.
+        span = range(0, len(clip["frames"]))
+        if motion["changed"]:
+            inside = {i for i, pair in enumerate(motion["pairs"], start=1)
+                      if motion["start_ms"] <= pair["ms"] <= motion["end_ms"]}
+            span = sorted({i for i in inside if i < len(clip["frames"])} | {min(i + 1, len(clip["frames"]) - 1) for i in inside})
+        expected = " ".join(milestone.expectations)
+        question = {"visible": {"type": "noul", "instructions": {
+            "milestone": milestone.instruction, "expected_result": expected,
+            "question": "Does `frame` show `expected_result`? Judge only what this frame shows."}}}
+
+        def ask(index, frame):
+            answers = jev.decide({"frame": f"f{index}", "expected_result": expected}, question,
+                                 images={f"f{index}": frame["path"]}).get("answers") or {}
+            return index, float(answers["visible"]["noul"]) if _valid(answers) else 0.0
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            found = dict(pool.map(lambda pair: ask(*pair), ((i, clip["frames"][i]) for i in span)))
+        record["visible"] = timeline.visible_from(clip["frames"], found, DONE_AT)
+        record["visible_ms"] = record["visible"]["visible_ms"]
+        self.bundle.event("transition", **{k: v for k, v in record.items() if k != "sheet"})
+        return record
 
     # Lifecycle: running → paused ⇄ running, or → completed | failed | cancelled
 

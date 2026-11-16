@@ -39,17 +39,19 @@ def motion(frames: list[dict[str, Any]]) -> dict[str, Any] | None:
         return {"changed": False, "pairs": pairs}
     # Consecutive unchanged pairs inside the moving span are one visible hitch.
     first, last = moving[0], moving[-1]
+    step = step_ms(frames) or 0
     stalls: list[dict[str, int]] = []
     for ms in still:
         if not first < ms < last:
             continue
-        if stalls and ms - stalls[-1]["ms"] == stalls[-1]["frames"] * step_ms(frames):
+        if stalls and ms - stalls[-1]["ms"] == stalls[-1]["frames"] * step:
             stalls[-1]["frames"] += 1
         else:
             stalls.append({"ms": ms, "frames": 1})
+    # A change between two frames occupies both, so a single moving pair lasts one step.
     return {"changed": True, "pairs": pairs, "start_ms": first, "end_ms": last,
-            "duration_ms": last - first,
-            "stalls": [{"start_ms": s["ms"], "duration_ms": s["frames"] * (step_ms(frames) or 0)} for s in stalls]}
+            "duration_ms": last - first + step,
+            "stalls": [{"start_ms": s["ms"], "duration_ms": s["frames"] * step} for s in stalls]}
 
 
 def step_ms(frames: list[dict[str, Any]]) -> int | None:

@@ -65,6 +65,13 @@ synthetic fixtures alone would overfit.
 
 ## Open issues
 
+- **Visual-only sliders have no exact path, measured three ways.** On Aether:
+  clicking the track moves the knob but leaves the value at 0; ten Right presses
+  after focusing change nothing; the readout beside the slider is not an
+  editable field (typing 40 leaves 0). Only a drag commits a value, and Jev's
+  release box is the knob's own box. Accessible sliders are exact through
+  `set_value`, which is the supported precise path.
+
 - **Slider precision is not solved, only retried.** A drag is re-attempted from
   the freshly located knob up to `DRAG_TRIES` times at `DRAG_AT` (`continue` in
   `decide`), which is app-agnostic and bounded. But Jev's release box is the
@@ -108,6 +115,14 @@ synthetic fixtures alone would overfit.
 
 Newest first. Each records what was decided, why, and the evidence.
 
+- **2026-11-16: Transition timing is measured, with Jev naming the result.**
+  Each recorded action is decoded at 30 fps around the action (`decode`), code
+  measures motion (`timeline.motion`: span, duration including the frames it
+  occupies, grouped stalls), and Jev answers per frame whether the milestone's
+  expected result is visible, only for frames inside the moving span. On the
+  fixture, smooth scrolling off gives a one-frame jump (33 ms); smooth scrolling
+  on gives +100…+400 ms with a 33 ms stall and the result readable at +233 ms.
+  Cost: 36 frames per action decoded, ~10 Jev calls per action.
 - **2026-11-16: Focus guarding only applies on a live desktop.** In an isolated
   session nobody else can touch the session, so a focus change is the app's own
   doing: the guard returns early and the run follows any focused window,
