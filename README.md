@@ -1,72 +1,72 @@
-# desktop-mcp
+# desktop-cli
 
-Automated UI testing on Hyprland, as one MCP tool.
+Minimal CLI and agent skill for observing and driving native desktop apps on Hyprland.
 
-An agent plans a test as a short Markdown mission. The server runs it locally:
-code builds the possible actions from the UI, Jev (TypeSafe's fast decision
-model) picks the next one, and code acts, measures and records. The agent gets
-back a Scrawl-style evidence bundle and judges what it sees.
+Zero runtime Python dependencies. Thin wrappers over `hyprctl`, `grim`, `wtype`,
+optional AT-SPI (`python-gobject`), a small Rust `zwlr_virtual_pointer_v1`
+helper (`native/input`), and an optional isolated headless Hyprland sandbox.
 
-```text
-App: dev.desktop_mcp.MissionFixture
-Purpose: Smooth scrolling setting
+## Commands
 
-1. Open Preferences and navigate to Scrolling settings.
-   Expect: The Smooth scrolling check box is visible.
-2. Disable Smooth scrolling.
-   Assert: {"target":{"role":"check box","name":"Smooth scrolling"},"property":"checked","equals":false}
-3. Open Document and scroll down.
-   Expect: The document has moved down.
-   Record: scrolling-off
-```
-
-Send it as `desktop({op: "run", mission: "…"})`. The contract, grammar and
-result format are in [docs/desktop-tool.md](docs/desktop-tool.md).
-
-## Pieces
-
-- **Python server**: mission parsing, the run loop, AT-SPI observation, evidence.
-- **Jev**: one question batch per step (`src/desktop_mcp/decide.py`).
-- **Rust input helper** (`native/input`): a Wayland virtual pointer for clicks,
-  drags and scrolling. `wtype` types keys and text.
-- **grim** for screenshots; **wf-recorder** and **FFmpeg** for `Record:`.
-- **Isolation**: `desktop-mcp --isolated` runs everything on a private headless
-  Hyprland session.
-
-## Setup
-
-Requirements: Python 3.11+, uv, Rust/Cargo, Wayland headers, PyGObject with
-AT-SPI, Hyprland, grim, wtype; wf-recorder and FFmpeg for recordings. The venv
-needs system site packages so PyGObject is visible.
+Every command prints compact JSON on stdout and exits non-zero on error.
 
 ```sh
-uv venv --system-site-packages .venv
-uv sync --extra dev
-cargo build --release --locked --manifest-path native/input/Cargo.toml
-uv run desktop-mcp doctor
+desktop windows                          # open windows + active window
+desktop monitors                         # monitors + logical geometry
+desktop shot [SELECTOR] [-r X,Y,W,H]     # PNG at 1:1 logical pixels (-s to override)
+desktop tree [SELECTOR] [--apps]         # visible AT-SPI controls with screen centers
+desktop click [X Y] [-b right] [--double]
+desktop move X Y
+desktop drag X1 Y1 X2 Y2 [--ms 250]
+desktop scroll up|down|left|right [N] [--at X Y]
+desktop type "literal text"
+desktop key ctrl+s Return
+desktop focus SELECTOR
+desktop close SELECTOR
+desktop launch -- CMD [ARGS...]          # detached, no shell
+desktop wait SELECTOR [--state exists|focused|gone] [--timeout 5]
+desktop doctor                           # check tools and session env
 ```
 
-Register it with your MCP client:
+### Headless sandbox
 
-```jsonc
-"desktop": {
-  "type": "local",
-  "command": ["uv", "run", "--directory", "/path/to/desktop-mcp", "desktop-mcp"],
-  "environment": {"TYPESAFE_API_KEY_COMMAND": "your-secret-tool lookup typesafe"}
-}
+Run GUI tests on a private headless Hyprland compositor (private D-Bus, AT-SPI,
+and empty `HOME`) without touching your windows or dotfiles:
+
+```sh
+desktop sandbox start
+desktop -i launch -- my-app
+desktop -i wait my-app
+desktop -i shot
+desktop -i click 420 180
+desktop sandbox stop
 ```
 
-Installed packages are covered in [docs/install.md](docs/install.md).
+Pass `--sandbox NAME` (or `DESKTOP_SANDBOX=NAME`) for named sandboxes.
+
+## Install
+
+Requirements: Python 3.11+, Rust/Cargo, Hyprland, `grim`, `wtype`;
+`python-gobject` + `at-spi2-core` for `tree` and `sandbox`.
+
+Install globally as a `uv` tool (builds and installs both `desktop` and `desktop-input` into `~/.local/bin`):
+
+```sh
+uv tool install --python /usr/bin/python3 git+https://github.com/jadonwb/desktop-cli.git
+desktop doctor
+```
+
+Or editable from a local checkout:
+
+```sh
+uv tool install --python /usr/bin/python3 -e .
+```
+
+Copy or symlink `skills/desktop/SKILL.md` into your agent skills directory (e.g. `~/.agents/skills/desktop/SKILL.md`).
 
 ## Testing
 
 ```sh
-uv run pytest                                   # unit tests, no desktop needed
-uv run python scripts/eval.py -n 3              # fixture missions in isolated sessions
-uv run python scripts/replay.py RUN_DIR         # re-ask a run's saved decisions
+uv run pytest
+cargo test --locked --manifest-path native/input/Cargo.toml
 ```
-
-`eval.py` reports pass rate, run time, actions and Jev calls per fixture
-variant (accessible app, custom canvas, no accessibility, absent target, and
-Neovim in foot with `scripts/fixtures/nvim/init.lua`); each pass is confirmed by the fixture's own event log. Use `replay.py`
-to try a question change against real captures before a live eval.

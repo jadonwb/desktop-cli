@@ -1,35 +1,38 @@
 [project]
-name = "desktop-mcp"
-version = "0.2.0"
-description = "One MCP tool for observing and controlling the local Hyprland desktop"
+name = "desktop-cli"
+version = "0.3.0"
+description = "Minimal CLI for observing and driving a Hyprland desktop"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = [
-  "mcp>=2,<3",
-  "jsonschema>=4.20,<5",
-  "httpx>=0.27",
-  "pillow>=10",
-]
+dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 
 [project.scripts]
-desktop-mcp = "desktop_mcp.cli:main"
-desktop-mcp-doctor = "desktop_mcp.doctor:main"
+desktop = "desktop.cli:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/desktop_mcp"]
+packages = ["src/desktop"]
 
 [tool.hatch.build.hooks.custom]
 path = "hatch_build.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "native/input/Cargo.toml", "native/input/Cargo.lock", "native/input/src", "hatch_build.py", "pyproject.toml", "README.md", "docs/desktop-tool.md", "docs/install.md"]
+include = [
+  "src",
+  "skills",
+  "native/input/Cargo.toml",
+  "native/input/Cargo.lock",
+  "native/input/src",
+  "hatch_build.py",
+  "pyproject.toml",
+  "README.md",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
